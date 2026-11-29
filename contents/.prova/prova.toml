@@ -34,6 +34,16 @@ description = "code-quality gates: clippy -D warnings, the unwrap/expect ratchet
 proofs      = ["quality"]
 switches    = ["quality"]
 
+# A ship's pre-check (Horai's `horai ship`, before it queues a sweep): the proofs that read the tree and
+# never compile, tagged `static`, on a budget, so a cheap red costs seconds and never a sweep. Two of
+# them are quality ratchets (file sizes and duplication), behind the `quality` switch, so this profile
+# throws it. The budget makes a slow or compiling proof tagged here go red, never quiet.
+[profiles.precheck]
+description = "the seconds-long pre-ship check: proofs tagged static (read the tree, never compile)"
+tags        = ["static"]
+switches    = ["quality"]
+budget      = "60s"
+
 # The deputed unit-test leg: `prova run ut` conducts `cargo nextest` ONCE (a file-scoped fixture
 # compiles + runs the workspace's unit tests, emitting junit), adopts every case into the account,
 # and case-granular readers bind claims to named unit tests — conduct once, read many. `must_run`

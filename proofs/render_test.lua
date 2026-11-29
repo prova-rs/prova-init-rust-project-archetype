@@ -220,6 +220,31 @@ prova.describe("the retrofitted legacy app", function()
 		t:expect(summary.failed, "the quality gate had failures after the ritual"):equals(0)
 	end)
 
+	-- A ship's pre-check (ergon:E/prova-cheap-tag): `prova run precheck` runs exactly the proofs that
+	-- read the tree and never compile, tagged `static` (the file-size and duplication ratchets), within
+	-- its 60s budget, so `horai ship` learns a cheap red in seconds, never a sweep. Run after the
+	-- ritual, where the floors exist, as a ship would meet it.
+	prova.test("`prova run precheck` runs exactly the static proofs, within its budget", {
+		requires = { "cargo", "jscpd" },
+	}, function(t)
+		local tree = t:use(app)
+		run_suite(tree.path, "run quality --update-baseline")
+		local r = shell.run(PROVA .. " run precheck --format json", { cwd = tree.path, timeout = "120s" })
+		t:expect(r.code, "prova run precheck exited non-zero:\n" .. (r.stdout or "") .. (r.stderr or "")):equals(0)
+		local ran = {}
+		for line in (r.stdout or ""):gmatch("[^\n]+") do
+			local ok, ev = pcall(json.decode, line)
+			if ok and type(ev) == "table" and ev.type == "node_finished" and ev.outcome ~= "skipped" then
+				ran[#ran + 1] = ev.path .. " (" .. tostring(ev.outcome) .. ")"
+			end
+		end
+		table.sort(ran)
+		local said = table.concat(ran, "; ")
+		t:expect(#ran, "the static proofs, and nothing that compiles: " .. said):equals(2)
+		t:expect(said):contains("oversized source files")
+		t:expect(said):contains("token-level clone count")
+	end)
+
 	-- The deputed leg: one nextest conduct, every case adopted — and the junit artifact where the
 	-- nook's tool config says it lands.
 	prova.test("`prova run ut` conducts nextest and adopts the account", {

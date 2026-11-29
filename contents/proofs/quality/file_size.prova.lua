@@ -42,6 +42,8 @@ end
 prova.test("oversized source files (> " .. LIMIT .. " lines) do not multiply past the baseline", {
 	locks = { prova.reads("cargo") },
 	switch = "quality",
+	-- Reads the tree and never compiles (`cargo metadata` only): `static`, so `prova run precheck` takes it.
+	tags = { "static" },
 	requires = { "cargo" },
 }, function(t)
 	local files = source_files(lib.src_roots(t:use(lib.metadata)))

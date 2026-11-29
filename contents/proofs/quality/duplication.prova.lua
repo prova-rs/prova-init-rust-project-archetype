@@ -14,6 +14,8 @@ prova.test("token-level clone count does not regress past the baseline", {
 	-- readers, waits out any build in any instance (prova learn locks).
 	locks = { prova.reads("cargo") },
 	switch = "quality",
+	-- Reads the tree and never compiles (`cargo metadata` only): `static`, so `prova run precheck` takes it.
+	tags = { "static" },
 	requires = { "jscpd", "cargo" },
 }, function(t)
 	local roots = lib.src_roots(t:use(lib.metadata))
