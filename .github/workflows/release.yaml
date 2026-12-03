@@ -17,7 +17,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
       # PROVA_DISPATCH_TOKEN, not GITHUB_TOKEN, and that choice is load-bearing: the action creates the

@@ -20,7 +20,7 @@ jobs:
     name: Prova
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
 
       # The black-box suite + the fast gates, under the ci profile — whose `must_run = ["cargo"]`
@@ -34,7 +34,7 @@ jobs:
     name: Quality gates
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
 
       # jscpd powers the duplication ratchet. It is a `requires` world fact, not a `must_run`, so
@@ -53,7 +53,7 @@ jobs:
     name: Unit tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
 
       # The ut leg's deputy. The profile `must_run`s it, so a runner without it FAILS loudly
