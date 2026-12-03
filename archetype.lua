@@ -35,6 +35,13 @@ end
 
 -- ── Render ──────────────────────────────────────────────────────────────
 directory.render("contents", context)
+-- The CI half: GitHub Actions workflows running the same profiles through prova-rs/run-action. A
+-- parent whose projects are gated elsewhere (its own CI, a merge queue, a build service) throws
+-- `no-ci`, and the render carries no .github at all; the profiles are the same either way.
+local ci = not archetype.switches.is_enabled("no-ci")
+if ci then
+	directory.render("contents-ci", context)
+end
 
 -- ── Announce ────────────────────────────────────────────────────────────
 -- A parent archetype composing this as a library owns its own announcement; stay quiet there
@@ -50,7 +57,9 @@ output.print("")
 output.print("Quality surface retrofitted, driven through prova:")
 output.print("  proofs/               starter proofs + the quality/ut/coverage legs")
 output.print("  .prova/               manifest (the profile surface), shared lib package")
-output.print("  .github/workflows/    CI running the SAME profiles via prova-rs/run-action")
+if ci then
+	output.print("  .github/workflows/    CI running the SAME profiles via prova-rs/run-action")
+end
 output.print("")
 output.print("The bar:")
 output.print("  prova                 build smoke + your black-box proofs — the inner loop")

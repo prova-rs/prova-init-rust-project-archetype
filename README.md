@@ -56,6 +56,9 @@ owning its own prompts, README, and announcement.
     └── packages/lib/           shared proof code: cargo-metadata discovery, build/bin helpers
 ```
 
+The `.github/workflows/` half is skipped by the `no-ci` switch, for a parent archetype whose projects are
+gated by something other than GitHub Actions: the quality surface and its profiles land the same either way.
+
 The bar, as rendered:
 
 ```bash

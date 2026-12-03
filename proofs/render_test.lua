@@ -397,3 +397,14 @@ prova.test("a binary-only project's census counts its binary, never an error as 
 	t:expect(m ~= nil, "rust.unwrap.production was established"):equals(true)
 	t:expect(m.value, "the binary's .unwrap() is counted, not read as 0 from a clippy error"):equals(1)
 end)
+
+-- A parent whose projects are gated by something other than GitHub Actions composes this with the
+-- `no-ci` switch: the quality surface lands whole, and no workflow does. Red with the switch ignored.
+prova.test("the no-ci switch renders the quality surface and no .github", function(t)
+	local dir = t:tempdir()
+	fs.write(dir .. "/Cargo.toml", '[package]\nname = "gated-elsewhere"\nversion = "0.1.0"\nedition = "2021"\n')
+	archetect.render({ source = ARCHETYPE, destination = dir, switches = { "no-ci" } })
+	t:expect(dir .. "/.prova/prova.toml", "the profile surface still lands"):exists()
+	t:expect(dir .. "/proofs/ut/nextest.prova.lua", "and its legs"):exists()
+	t:expect(dir .. "/.github", "no workflow, no .github"):never():exists()
+end)
