@@ -95,6 +95,22 @@ must_run = ["cargo"]
 # [capabilities]
 # kubectl = { command = "kubectl", version = ["version", "--client"] }
 
+# The spec: the design docs under docs/design/ state what this project promises, and each normative
+# sentence carries a `<!-- claim: id -->` anchor. Each proof names the claims it discharges with
+# `covers` — the retrofit's starter proofs discharge docs/design/quality-bar.md. The chain reads in
+# three commands:
+#
+#   prova owed             claims no proof covers
+#   prova specs backfill   proofs no claim backs (non-zero while any exists)
+#   prova attest           every claim's proof ran and passed in the LAST run (non-zero otherwise)
+#
+# `attest` reads one run, and each lane is its own run — so CI attests each lane's claims by id in
+# that lane's job, and a bare `prova attest` holds after a run of every lane
+# (`prova -s quality,ut,coverage`). `prova learn claims`.
+[[specs.source]]
+type = "directory"
+path = "docs/design"
+
 # Declare the prova this suite needs, and an older binary says so up front instead of failing
 # mid-run on a feature it does not have. Write `>=`: the value is a semver RANGE, so a bare
 # version would mean `^x.y` and refuse the next minor. 0.30 is the line that reads `[capabilities]`

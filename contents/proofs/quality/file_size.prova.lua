@@ -40,6 +40,7 @@ local function source_files(roots)
 end
 
 prova.test("oversized source files (> " .. LIMIT .. " lines) do not multiply past the baseline", {
+	covers = "docs/design/quality-bar.md#quality-floors",
 	locks = { prova.reads("cargo") },
 	switch = "quality",
 	-- Reads the tree and never compiles (`cargo metadata` only): `static`, so `prova run precheck` takes it.

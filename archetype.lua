@@ -33,6 +33,14 @@ if file.exists(".gitignore", dest)
 		.. "regenerates that file with machine-local paths"
 end
 
+-- The spec seam: the starter proofs cover claims in docs/design/quality-bar.md. A project that
+-- already has a file there keeps it, and those `covers` dangle until its claims carry the ids.
+if file.exists("docs/design/quality-bar.md", dest) then
+	notes[#notes + 1] = "docs/design/quality-bar.md already exists (kept) — the starter proofs cover "
+		.. "its workspace-builds, quality-floors, unit-tests-pass and coverage-floor claims; "
+		.. "`prova owed` lists any that dangle"
+end
+
 -- ── Render ──────────────────────────────────────────────────────────────
 directory.render("contents", context)
 -- The CI half: GitHub Actions workflows running the same profiles through prova-rs/run-action. A
@@ -57,6 +65,7 @@ output.print("")
 output.print("Quality surface retrofitted, driven through prova:")
 output.print("  proofs/               starter proofs + the quality/ut/coverage legs")
 output.print("  .prova/               manifest (the profile surface), shared lib package")
+output.print("  docs/design/          the spec: quality-bar.md, whose claims the starter proofs cover")
 if ci then
 	output.print("  .github/workflows/    CI running the SAME profiles via prova-rs/run-action")
 end
@@ -67,6 +76,7 @@ output.print("  prova run quality     clippy -D warnings, unwrap/expect census, 
 output.print("  prova run ut          unit tests deputed via cargo nextest")
 output.print("  prova run coverage    line coverage, ratcheted")
 output.print("  prova run all         the pre-push sweep")
+output.print("  prova owed            claims no proof covers; `prova attest` checks they ran")
 output.print("")
 output.print("First-run ritual — the ratchets refuse to pass without committed floors, so run")
 output.print("these once and commit .prova/baselines/quality.json with the code:")

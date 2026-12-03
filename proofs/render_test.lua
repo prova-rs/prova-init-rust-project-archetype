@@ -81,6 +81,7 @@ end)
 local R = "docs/design/retrofit.md#"
 local L = "docs/design/lanes.md#"
 local C = "docs/design/ci.md#"
+local S = "docs/design/spec-chain.md#"
 
 -- What a render writes. Every fixture here renders headlessly with no answers, so a prompt added
 -- to the archetype reds this proof first.
@@ -100,6 +101,7 @@ local EXPECTED_FILES = {
 	"proofs/ut/nextest.prova.lua",
 	"proofs/coverage/suite.lua",
 	"proofs/coverage/coverage.prova.lua",
+	"docs/design/quality-bar.md",
 	".github/workflows/proofs.yaml",
 	".github/workflows/coverage.yaml",
 }
@@ -142,11 +144,81 @@ prova.test("the project's own files survive the render untouched", {
 	t:expect(fs.read(tree.path .. "/.gitignore"), ".gitignore is preserved, not merged"):equals(HOST_GITIGNORE)
 end)
 
+--- The `run:` commands the job running `profile` executes AFTER its run-action step, in order.
+local function ci_gates(tree, file, profile)
+	local doc = yaml.decode(fs.read(tree.path .. "/.github/workflows/" .. file))
+	for _, job in pairs(doc.jobs) do
+		local after, gates = false, {}
+		for _, step in ipairs(job.steps) do
+			if after and step.run then
+				gates[#gates + 1] = (step.run:gsub("%s+$", ""))
+			end
+			if step.uses and step.uses:find("prova%-rs/run%-action") and step["with"].profile == profile then
+				after = true
+			end
+		end
+		if after then
+			return gates
+		end
+	end
+	return nil
+end
+
+--- Run, in the rendered tree, exactly the commands its CI job runs after `profile`'s leg — with
+--- `prova` swapped for the binary under test — and expect each to exit 0.
+local function run_gates(t, tree, file, profile)
+	local gates = ci_gates(tree, file, profile)
+	t:expect(gates ~= nil and #gates > 0, "the " .. profile .. " job runs gates after its leg"):is_true()
+	for _, cmd in ipairs(gates or {}) do
+		local argv = cmd:gsub("^prova ", PROVA .. " ")
+		local r = shell.run(argv, { cwd = tree.path, merge_stderr = true, timeout = "120s" })
+		t:expect(r.code, "`" .. cmd .. "` after the " .. profile .. " leg:\n" .. (r.stdout or "")):equals(0)
+	end
+end
+
+-- The chain lands whole: the manifest declares the spec, the starter doc anchors the claims, and
+-- every starter proof covers one. Static, so it runs on a machine with no cargo.
+prova.test("the rendered project carries the spec chain, every proof backed", {
+	covers = { S .. "spec-source", S .. "every-proof-backed" },
+}, function(t)
+	local tree = t:use(app)
+	local manifest = fs.read(tree.path .. "/.prova/prova.toml")
+	t:expect(manifest:match('\n%[%[specs%.source%]%]\ntype = "directory"\npath = "docs/design"\n') ~= nil,
+		"the manifest declares docs/design as a directory spec source"):is_true()
+	t:expect(tree.path .. "/docs/design/quality-bar.md", "the starter spec landed"):is_file()
+
+	local bf = shell.run({ PROVA, "specs", "backfill" }, { cwd = tree.path, merge_stderr = true, timeout = "120s" })
+	t:expect(bf.code, "`prova specs backfill` on a fresh render:\n" .. (bf.stdout or "")):equals(0)
+	local owed = shell.run({ PROVA, "owed" }, { cwd = tree.path, merge_stderr = true, timeout = "120s" })
+	t:expect(owed.stdout or ""):never():contains("UNPROVEN")
+	t:expect(owed.stdout or ""):never():contains("DANGLING")
+	-- The placeholder's obligation is listed, cold, until the project writes its own claims.
+	t:expect(owed.stdout or ""):contains("BACKLOGGED")
+end)
+
+-- The negative control: a gate proven only on green trees is a rubber stamp. A fresh render (no
+-- cargo needed) takes an unbacked proof, and attest meets a claim whose proof never ran.
+prova.test("the rendered gates bite: an unbacked proof, an unrun claim", {
+	covers = S .. "gates-bite",
+}, function(t)
+	local dir = t:tempdir()
+	fs.write(dir .. "/Cargo.toml", '[package]\nname = "bites"\nversion = "0.1.0"\nedition = "2021"\n')
+	archetect.render({ source = ARCHETYPE, destination = dir })
+
+	local a = shell.run({ PROVA, "attest", "workspace-builds" }, { cwd = dir, merge_stderr = true, timeout = "120s" })
+	t:expect(a.code ~= 0, "attest passed a claim whose proof never ran:\n" .. (a.stdout or "")):is_true()
+
+	fs.write(dir .. "/proofs/unbacked.prova.lua", 'prova.test("an unbacked proof", function(t) end)\n')
+	local bf = shell.run({ PROVA, "specs", "backfill" }, { cwd = dir, merge_stderr = true, timeout = "120s" })
+	t:expect(bf.code ~= 0, "backfill passed an unbacked proof:\n" .. (bf.stdout or "")):is_true()
+	t:expect(bf.stdout or ""):contains("an unbacked proof")
+end)
+
 -- The CI half of "works out of the box": valid YAML, and every leg wired to run-action with the
 -- profile it claims — a `{% raw %}` slip or a renamed action would leave plausible-looking files
 -- and the CI silently doing nothing.
 prova.test("the generated CI workflows are valid and run the profile legs via run-action", {
-	covers = { C .. "ci-legs", C .. "coverage-nightly" },
+	covers = { C .. "ci-legs", C .. "coverage-nightly", C .. "ci-attests" },
 }, function(t)
 	local tree = t:use(app)
 
@@ -169,6 +241,19 @@ prova.test("the generated CI workflows are valid and run the profile legs via ru
 
 	local cov_doc = yaml.decode(fs.read(tree.path .. "/.github/workflows/coverage.yaml"))
 	t:expect(cov_doc.on.schedule ~= nil, "coverage runs on a schedule"):equals(true)
+
+	-- The spec gate: after its leg, each job attests its own claim by id, and the black-box job
+	-- also backfills. Steps BEFORE the leg would attest a run that has not happened.
+	local want_gates = {
+		ci = { "prova attest workspace-builds", "prova specs backfill" },
+		quality = { "prova attest quality-floors" },
+		ut = { "prova attest unit-tests-pass" },
+		coverage = { "prova attest coverage-floor" },
+	}
+	for profile, want in pairs(want_gates) do
+		local file = profile == "coverage" and "coverage.yaml" or "proofs.yaml"
+		t:expect(ci_gates(tree, file, profile), "the " .. profile .. " job's steps after its leg"):equals(want)
+	end
 
 	-- No un-rendered template markers survived the `{% raw %}` wrappers.
 	t:expect(fs.read(tree.path .. "/.github/workflows/proofs.yaml")):never():contains("{%")
@@ -221,7 +306,7 @@ prova.describe("the retrofitted legacy app", function()
 	-- .unwrap() and the 1600-line file become ratcheted standing debt (1 and 1), not a wall of
 	-- red. The very next run is the green ratchet.
 	prova.test("the quality ritual absorbs existing debt into floors, then the gate holds green", {
-		covers = L .. "ritual-absorbs-debt",
+		covers = { L .. "ritual-absorbs-debt", S .. "lane-attests" },
 		requires = { "cargo" },
 	}, function(t)
 		local tree = t:use(app)
@@ -246,6 +331,7 @@ prova.describe("the retrofitted legacy app", function()
 		local r, summary = run_suite(tree.path, "run quality")
 		t:expect(r.code, "prova run quality exited non-zero after the ritual:\n" .. (r.stderr or "")):equals(0)
 		t:expect(summary.failed, "the quality gate had failures after the ritual"):equals(0)
+		run_gates(t, tree, "proofs.yaml", "quality")
 	end)
 
 	-- A ship's pre-check (ergon:E/prova-cheap-tag): `prova run precheck` runs exactly the proofs that
@@ -277,7 +363,7 @@ prova.describe("the retrofitted legacy app", function()
 	-- The deputed leg: one nextest conduct, every case adopted — and the junit artifact where the
 	-- nook's tool config says it lands.
 	prova.test("`prova run ut` conducts nextest and adopts the account", {
-		covers = L .. "ut-adopts",
+		covers = { L .. "ut-adopts", S .. "lane-attests" },
 		requires = { "cargo", "cargo-nextest" },
 	}, function(t)
 		local tree = t:use(app)
@@ -286,11 +372,12 @@ prova.describe("the retrofitted legacy app", function()
 		t:expect(summary.failed, "the ut leg had failures"):equals(0)
 		t:expect(fs.exists(tree.path .. "/target/nextest/prova/junit.xml"),
 			"the junit artifact landed where .prova/nextest.toml declares"):equals(true)
+		run_gates(t, tree, "proofs.yaml", "ut")
 	end)
 
 	-- The coverage ratchet, same ritual shape: establish (red, writes the floor), then hold.
 	prova.test("`prova run coverage` establishes its floor, then ratchets green", {
-		covers = L .. "coverage-ratchet",
+		covers = { L .. "coverage-ratchet", S .. "lane-attests" },
 		requires = { "cargo", "cargo-llvm-cov", "cargo-nextest" },
 	}, function(t)
 		local tree = t:use(app)
@@ -307,6 +394,36 @@ prova.describe("the retrofitted legacy app", function()
 		local r, summary = run_suite(tree.path, "run coverage")
 		t:expect(r.code, "prova run coverage exited non-zero after the ritual:\n" .. (r.stderr or "")):equals(0)
 		t:expect(summary.failed, "the coverage leg had failures after the ritual"):equals(0)
+		run_gates(t, tree, "coverage.yaml", "coverage")
+	end)
+
+	-- The black-box job's leg is the `ci` profile; its gates attest the build claim and backfill.
+	prova.test("the proofs job's gates pass after its `ci` leg", {
+		covers = S .. "lane-attests",
+		requires = { "cargo" },
+	}, function(t)
+		local tree = t:use(app)
+		local r, summary = run_suite(tree.path, "--profile ci")
+		t:expect(r.code, "prova --profile ci exited non-zero:\n" .. (r.stderr or "")):equals(0)
+		t:expect(summary.failed, "the ci leg had failures"):equals(0)
+		run_gates(t, tree, "proofs.yaml", "ci")
+	end)
+
+	-- A bare `prova attest` reads one run, so it holds after a run of every lane: the ritual first
+	-- (the ratchets refuse a run with no floors), then every switch at once.
+	prova.test("after the ritual, a sweep of every lane attests every claim", {
+		covers = S .. "sweep-attests",
+		requires = { "cargo", "cargo-nextest", "cargo-llvm-cov", "jscpd" },
+	}, function(t)
+		local tree = t:use(app)
+		run_suite(tree.path, "run quality --update-baseline")
+		run_suite(tree.path, "run coverage --update-baseline")
+		local r, summary = run_suite(tree.path, "-s quality,ut,coverage")
+		t:expect(r.code, "the sweep exited non-zero:\n" .. (r.stderr or "")):equals(0)
+		t:expect(summary.failed, "the sweep had failures"):equals(0)
+		local a = shell.run({ PROVA, "attest" }, { cwd = tree.path, merge_stderr = true, timeout = "120s" })
+		t:expect(a.code, "bare `prova attest` after the sweep:\n" .. (a.stdout or "")):equals(0)
+		t:expect(a.stdout or ""):contains("4 of 4 attested")
 	end)
 end)
 
@@ -437,12 +554,13 @@ end)
 -- A parent whose projects are gated by something other than GitHub Actions composes this with the
 -- `no-ci` switch: the quality surface lands whole, and no workflow does. Red with the switch ignored.
 prova.test("the no-ci switch renders the quality surface and no .github", {
-	covers = C .. "no-ci",
+	covers = { C .. "no-ci", S .. "spec-source" },
 }, function(t)
 	local dir = t:tempdir()
 	fs.write(dir .. "/Cargo.toml", '[package]\nname = "gated-elsewhere"\nversion = "0.1.0"\nedition = "2021"\n')
 	archetect.render({ source = ARCHETYPE, destination = dir, switches = { "no-ci" } })
 	t:expect(dir .. "/.prova/prova.toml", "the profile surface still lands"):exists()
 	t:expect(dir .. "/proofs/ut/nextest.prova.lua", "and its legs"):exists()
+	t:expect(dir .. "/docs/design/quality-bar.md", "and the spec its proofs cover"):exists()
 	t:expect(dir .. "/.github", "no workflow, no .github"):never():exists()
 end)

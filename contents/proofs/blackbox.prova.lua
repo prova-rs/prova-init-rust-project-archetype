@@ -11,6 +11,7 @@
 local lib = require("lib") -- the project's shared library package (.prova/packages/lib)
 
 prova.test("the workspace builds — the artifacts black-box proofs drive exist", {
+	covers = "docs/design/quality-bar.md#workspace-builds",
 	requires = { "cargo" },
 	locks = { prova.writes("cargo") },
 }, function(t)
@@ -18,6 +19,8 @@ prova.test("the workspace builds — the artifacts black-box proofs drive exist"
 end)
 
 prova.test("the project's behavior is proven black-box, through its real artifacts", {
+	-- A backlog item, not a claim: `prova attest` owes nothing for it until you promote it.
+	covers = "docs/design/quality-bar.md#behavior",
 	promises = "prova init rust-project rendered this placeholder — replace it with proofs that drive what this project actually does",
 }, function(t)
 	-- The promised body fails today, by design; the moment it passes, prova fails it demanding

@@ -44,6 +44,8 @@ owning its own prompts, README, and announcement.
 ├── .github/workflows/
 │   ├── proofs.yaml             CI legs: black-box suite (ci), quality gates, unit tests
 │   └── coverage.yaml           nightly + on-demand coverage ratchet
+├── docs/design/
+│   └── quality-bar.md          the spec, started: claims the starter proofs cover with `covers`
 ├── proofs/
 │   ├── blackbox.prova.lua      build smoke + a PROMISED placeholder for real black-box proofs
 │   ├── quality/                clippy -D warnings · unwrap/expect census · duplication · file sizes
@@ -55,6 +57,13 @@ owning its own prompts, README, and announcement.
     ├── README.md               documents the bar and the first-run ritual
     └── packages/lib/           shared proof code: cargo-metadata discovery, build/bin helpers
 ```
+
+The rendered project carries the docs → claims → proofs chain from its first commit:
+`.prova/prova.toml` declares `docs/design` as its spec source, and every starter proof covers a
+claim in `quality-bar.md`. Each CI job runs its leg, then `prova attest <id>` for the claims that
+leg proves, and the `proofs` job also runs `prova specs backfill`. `prova attest` reads only the
+last run, and the legs run in separate jobs, so a bare `prova attest` there would refuse the claims
+another job proves.
 
 The `.github/workflows/` half is skipped by the `no-ci` switch, for a parent archetype whose projects are
 gated by something other than GitHub Actions: the quality surface and its profiles land the same either way.
@@ -97,13 +106,15 @@ interface change becomes visible rather than silent.
 
 ## Design
 
-The archetype's behavior is specified in four design documents:
+The archetype's behavior is specified in five design documents:
 
 - [Retrofit](docs/design/retrofit.md): what a render writes into your project, and what it leaves
   alone.
 - [Lanes](docs/design/lanes.md): what the rendered project's inner loop, quality gates, unit tests
   and coverage ratchet do.
 - [CI](docs/design/ci.md): the GitHub Actions workflows a render writes, and the `no-ci` switch.
+- [Spec chain](docs/design/spec-chain.md): the docs → claims → proofs chain a rendered project
+  carries, and how its gates map to lanes.
 - [Registry identity](docs/design/registry.md): what `archetype.yaml` declares so a registry can
   list the archetype.
 

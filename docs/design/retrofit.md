@@ -23,7 +23,8 @@ proofs, so an interface change shows up as a red run instead of a blocked caller
 <!-- claim: layout -->
 A render writes `clippy.toml`, the `.prova/` nook (the manifest, `nextest.toml`, its README and the
 shared `lib` package), the starter proofs under `proofs/` (the black-box suite and the `quality/`,
-`ut/` and `coverage/` legs), and the two workflows under `.github/workflows/`.
+`ut/` and `coverage/` legs), the starter spec `docs/design/quality-bar.md`, and the two workflows
+under `.github/workflows/`.
 
 <!-- claim: fully-rendered -->
 No template marker survives a render. Every file it writes is free of `{{`, `{%` and `{#`, outside
@@ -52,6 +53,7 @@ nextest as tool config from `.prova/nextest.toml` instead.
 ## Detection
 
 At render time the archetype inspects the destination and prints the seams it finds: a missing
-`Cargo.toml`, or a kept `.gitignore` that doesn't ignore `/.luarc.json`. A parent archetype that
+`Cargo.toml`, a kept `.gitignore` that doesn't ignore `/.luarc.json`, or a kept
+`docs/design/quality-bar.md` whose claims the starter proofs may not find. A parent archetype that
 composes it as a library gets these as warnings and no announcement. The notes are advice, not
 behavior, so they carry no claim.

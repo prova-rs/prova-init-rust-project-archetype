@@ -18,6 +18,12 @@ jobs run the `ci`, `quality` and `ut` profiles through `prova-rs/run-action`.
 <!-- claim: coverage-nightly -->
 The rendered `coverage.yaml` runs the coverage profile on a schedule, not on every push.
 
+<!-- claim: ci-attests -->
+After its run-action step, each rendered job runs `prova attest` with the id of the claim its leg
+proves. The `proofs` job also runs `prova specs backfill`. A job attests by id because
+`prova attest` reads only the last run, and a bare one would refuse the claims another job proves.
+See [Spec chain](spec-chain.md).
+
 ## Gating elsewhere
 
 <!-- claim: no-ci -->

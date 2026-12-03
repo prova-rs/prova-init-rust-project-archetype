@@ -10,6 +10,7 @@
 --- guessed). See prova's proofs/coverage/coverage_test.lua for the exemplar.
 
 prova.test("line coverage does not regress past the baseline", {
+	covers = "docs/design/quality-bar.md#coverage-floor",
 	locks = { prova.writes("cargo") },
 	requires = { "cargo-llvm-cov", "cargo-nextest" },
 }, function(t)

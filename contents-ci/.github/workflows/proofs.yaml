@@ -15,6 +15,12 @@ on:
 #   prova run coverage --update-baseline
 #
 # Pin a specific prova with `with: { version: v0.19.0 }`; omit it to take the action's default.
+#
+# THE SPEC GATE: after its leg, each job attests the claims in docs/design/ that its leg proves.
+# `prova attest` reads the LAST run, and a job runs one leg, so each job names its claims by id —
+# a bare `prova attest` here would refuse every claim another job proves. When you anchor a new
+# claim, add `prova attest <id>` to the job whose leg runs its proof. The action leaves prova on
+# PATH and the run record in .prova/var/.
 jobs:
   proofs:
     name: Prova
@@ -29,6 +35,13 @@ jobs:
         uses: prova-rs/run-action@v1
         with:
           profile: ci
+
+      - name: Every claim this leg proves is attested
+        run: prova attest workspace-builds
+
+      # Static, so it needs no run: every proof, in every leg, names the claim it discharges.
+      - name: Every proof backed by a claim
+        run: prova specs backfill
 
   quality:
     name: Quality gates
@@ -48,6 +61,11 @@ jobs:
         uses: prova-rs/run-action@v1
         with:
           profile: quality
+
+      # Six proofs cover this claim, and a skipped one attests nothing: without jscpd above, the
+      # duplication gate skips and this step fails.
+      - name: Every claim this leg proves is attested
+        run: prova attest quality-floors
 
   ut:
     name: Unit tests
@@ -69,4 +87,7 @@ jobs:
         uses: prova-rs/run-action@v1
         with:
           profile: ut
+
+      - name: Every claim this leg proves is attested
+        run: prova attest unit-tests-pass
 {% endraw %}

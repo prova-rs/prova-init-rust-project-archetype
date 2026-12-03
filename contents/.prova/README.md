@@ -19,6 +19,22 @@ Proofs live in `proofs/` at the project root (`*.prova.lua` — Lua, black-box, 
 artifacts via `lib.build` / `lib.bin("<name>")`). The manifest and its profile surface live in
 `prova.toml` here; shared proof code lives in `packages/lib/`.
 
+## The spec
+
+`docs/design/` at the project root is the spec. Each normative sentence there carries a
+`<!-- claim: id -->` anchor, and each proof names the claims it proves with `covers`. The retrofit
+starts it with `docs/design/quality-bar.md`, whose claims the starter proofs discharge.
+
+```bash
+prova owed               # claims no proof covers
+prova specs backfill     # proofs no claim backs
+prova attest             # every claim's proof ran and passed in the last run
+```
+
+`prova attest` reads the last run, so it holds after a run of every lane
+(`prova -s quality,ut,coverage`). CI runs each lane in its own job, and each job attests the claims
+its lane proves by id.
+
 ## First-run ritual (once)
 
 The ratchets — unwrap/expect counts, oversized files, duplication, coverage — refuse to pass

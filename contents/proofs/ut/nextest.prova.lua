@@ -31,6 +31,7 @@ local deputy = prova.fixture("nextest-junit", Scope.File, function()
 end)
 
 prova.test("the workspace's unit-test account holds — every nextest case adopted", {
+	covers = "docs/design/quality-bar.md#unit-tests-pass",
 	requires = { "cargo-nextest" },
 	-- The house rule, framework-enforced (prova learn locks): cargo takes process-wide locks
 	-- of its own, so every conduct that compiles declares the writer hold — bound across every
@@ -41,9 +42,12 @@ prova.test("the workspace's unit-test account holds — every nextest case adopt
 end)
 
 -- Readers: one claim, one named unit test — a prose claim discharged by a specific case in the
--- deputy's own account, without a second run. As claims accrete, bind them like this:
+-- deputy's own account, without a second run. A deputed case is never a node, so it cannot carry
+-- `covers` itself: the reader proof is what binds the claim, and it runs in this lane, so the ut
+-- job attests it. As claims accrete, anchor each in docs/design/ and bind it like this:
 --
 --   prova.test("the parser rejects unterminated input, spoken for by its unit test", {
+--   	covers = "docs/design/parser.md#rejects-unterminated",
 --   	requires = { "cargo-nextest" },
 --   }, function(t)
 --   	local report = junit.load(t:use(deputy))

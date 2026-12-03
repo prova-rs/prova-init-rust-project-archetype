@@ -7,6 +7,7 @@
 -- switched-off summary line.
 
 prova.test("clippy is clean (-D warnings, whole workspace)", {
+	covers = "docs/design/quality-bar.md#quality-floors",
 	switch = "quality",
 	-- Compiles the workspace: a writer under the cargo house rule (prova learn locks).
 	locks = { prova.writes("cargo") },
