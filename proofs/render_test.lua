@@ -77,42 +77,66 @@ local app = prova.fixture("legacy-app", Scope.File, function(ctx)
 	})
 end)
 
--- Layout + no un-rendered `{{ }}` markers, via the declarative harness on the existing render.
-archetect.verify(app, {
-	name = "rust-project-retrofit",
-	expected_files = {
-		"clippy.toml",
-		".prova/prova.toml",
-		".prova/nextest.toml",
-		".prova/README.md",
-		".prova/packages/lib/init.lua",
-		".prova/packages/lib/prova.toml",
-		"proofs/blackbox.prova.lua",
-		"proofs/quality/clippy.prova.lua",
-		"proofs/quality/unwrap.prova.lua",
-		"proofs/quality/file_size.prova.lua",
-		"proofs/quality/duplication.prova.lua",
-		"proofs/ut/suite.lua",
-		"proofs/ut/nextest.prova.lua",
-		"proofs/coverage/suite.lua",
-		"proofs/coverage/coverage.prova.lua",
-		".github/workflows/proofs.yaml",
-		".github/workflows/coverage.yaml",
-	},
-})
+-- The design docs this suite discharges (docs/design/). Each proof names its claims with `covers`.
+local R = "docs/design/retrofit.md#"
+local L = "docs/design/lanes.md#"
+local C = "docs/design/ci.md#"
+
+-- What a render writes. Every fixture here renders headlessly with no answers, so a prompt added
+-- to the archetype reds this proof first.
+local EXPECTED_FILES = {
+	"clippy.toml",
+	".prova/prova.toml",
+	".prova/nextest.toml",
+	".prova/README.md",
+	".prova/packages/lib/init.lua",
+	".prova/packages/lib/prova.toml",
+	"proofs/blackbox.prova.lua",
+	"proofs/quality/clippy.prova.lua",
+	"proofs/quality/unwrap.prova.lua",
+	"proofs/quality/file_size.prova.lua",
+	"proofs/quality/duplication.prova.lua",
+	"proofs/ut/suite.lua",
+	"proofs/ut/nextest.prova.lua",
+	"proofs/coverage/suite.lua",
+	"proofs/coverage/coverage.prova.lua",
+	".github/workflows/proofs.yaml",
+	".github/workflows/coverage.yaml",
+}
+
+prova.test("a headless render lays out the quality surface, fully rendered", {
+	covers = { R .. "promptless", R .. "layout", R .. "fully-rendered" },
+}, function(t)
+	local tree = t:use(app)
+	for _, rel in ipairs(EXPECTED_FILES) do
+		local path = tree.path .. "/" .. rel
+		t:expect(path, rel .. " was rendered"):is_file()
+		-- File by file, not the whole tree: the host's own files and build output are not ours.
+		t:expect(path, rel .. " carries no template marker"):is_fully_rendered()
+	end
+end)
 
 -- A fresh render must not start life on retired surface: prova warns on every retired manifest key,
 -- and a brand-new project that warns on its first run teaches its owner to ignore the warning.
 -- (v0.30 retired the `config` companion this archetype rendered until then.) `run --list` parses
 -- the manifest and runs nothing.
-prova.test("a fresh render uses no retired prova surface", function(t)
+prova.test("a fresh render uses no retired prova surface", {
+	covers = { R .. "no-retired-surface", R .. "requires-floor" },
+}, function(t)
 	local tree = t:use(app)
 	local r = shell.run({ PROVA, "run", "--list" }, { cwd = tree.path, merge_stderr = true, timeout = "120s" })
 	t:expect(r.code, "`prova run --list` on the render: " .. (r.stdout or "")):equals(0)
 	t:expect((r.stdout or ""):find("deprecated", 1, true), "no deprecation warning:\n" .. (r.stdout or "")):is_nil()
+
+	-- The floor that makes an older prova refuse up front: a `>=` range, never a bare version.
+	local manifest = fs.read(tree.path .. "/.prova/prova.toml")
+	t:expect(manifest:match("\n%[requires%]\nprova = \">= 0%.30\"\n") ~= nil,
+		"the manifest declares [requires] prova = \">= 0.30\""):is_true()
 end)
 
-prova.test("the project's own files survive the render untouched", function(t)
+prova.test("the project's own files survive the render untouched", {
+	covers = R .. "project-files-win",
+}, function(t)
 	local tree = t:use(app)
 	t:expect(fs.read(tree.path .. "/README.md"), "README.md is the project's, never ours"):equals(HOST_README)
 	t:expect(fs.read(tree.path .. "/.gitignore"), ".gitignore is preserved, not merged"):equals(HOST_GITIGNORE)
@@ -121,7 +145,9 @@ end)
 -- The CI half of "works out of the box": valid YAML, and every leg wired to run-action with the
 -- profile it claims — a `{% raw %}` slip or a renamed action would leave plausible-looking files
 -- and the CI silently doing nothing.
-prova.test("the generated CI workflows are valid and run the profile legs via run-action", function(t)
+prova.test("the generated CI workflows are valid and run the profile legs via run-action", {
+	covers = { C .. "ci-legs", C .. "coverage-nightly" },
+}, function(t)
 	local tree = t:use(app)
 
 	local proofs_doc = yaml.decode(fs.read(tree.path .. "/.github/workflows/proofs.yaml"))
@@ -178,6 +204,7 @@ prova.describe("the retrofitted legacy app", function()
 	-- about — the build smoke passes, and the placeholder reports as PROMISED (green by design,
 	-- visible in `prova owed`), never as a failure.
 	prova.test("plain `prova` runs green: build smoke passes, the black-box placeholder is PROMISED", {
+		covers = L .. "inner-loop-green",
 		requires = { "cargo" },
 	}, function(t)
 		local tree = t:use(app)
@@ -194,6 +221,7 @@ prova.describe("the retrofitted legacy app", function()
 	-- .unwrap() and the 1600-line file become ratcheted standing debt (1 and 1), not a wall of
 	-- red. The very next run is the green ratchet.
 	prova.test("the quality ritual absorbs existing debt into floors, then the gate holds green", {
+		covers = L .. "ritual-absorbs-debt",
 		requires = { "cargo" },
 	}, function(t)
 		local tree = t:use(app)
@@ -225,6 +253,7 @@ prova.describe("the retrofitted legacy app", function()
 	-- its 60s budget, so `horai ship` learns a cheap red in seconds, never a sweep. Run after the
 	-- ritual, where the floors exist, as a ship would meet it.
 	prova.test("`prova run precheck` runs exactly the static proofs, within its budget", {
+		covers = L .. "precheck-static",
 		requires = { "cargo", "jscpd" },
 	}, function(t)
 		local tree = t:use(app)
@@ -248,6 +277,7 @@ prova.describe("the retrofitted legacy app", function()
 	-- The deputed leg: one nextest conduct, every case adopted — and the junit artifact where the
 	-- nook's tool config says it lands.
 	prova.test("`prova run ut` conducts nextest and adopts the account", {
+		covers = L .. "ut-adopts",
 		requires = { "cargo", "cargo-nextest" },
 	}, function(t)
 		local tree = t:use(app)
@@ -260,6 +290,7 @@ prova.describe("the retrofitted legacy app", function()
 
 	-- The coverage ratchet, same ritual shape: establish (red, writes the floor), then hold.
 	prova.test("`prova run coverage` establishes its floor, then ratchets green", {
+		covers = L .. "coverage-ratchet",
 		requires = { "cargo", "cargo-llvm-cov", "cargo-nextest" },
 	}, function(t)
 		local tree = t:use(app)
@@ -323,7 +354,9 @@ local workspace = prova.fixture("workspace-host", Scope.File, function(ctx)
 end)
 
 prova.describe("the retrofitted workspace", function()
-	prova.test("the project's own nextest config is preserved, byte for byte", function(t)
+	prova.test("the project's own nextest config is preserved, byte for byte", {
+		covers = R .. "nextest-config-preserved",
+	}, function(t)
 		local tree = t:use(workspace)
 		t:expect(fs.read(tree.path .. "/.config/nextest.toml")):equals(HOST_NEXTEST)
 	end)
@@ -331,6 +364,7 @@ prova.describe("the retrofitted workspace", function()
 	-- Layout-agnosticism, proven: the gates found BOTH members' src roots via cargo metadata —
 	-- the oversized file hiding in beta/ lands in the floor.
 	prova.test("the quality gates discover every workspace member's source", {
+		covers = L .. "layout-agnostic",
 		requires = { "cargo" },
 	}, function(t)
 		local tree = t:use(workspace)
@@ -347,6 +381,7 @@ prova.describe("the retrofitted workspace", function()
 	-- The composition claim from the nextest seam: the ut leg works WITHOUT touching the
 	-- project's own .config/nextest.toml, because the junit profile rides in as tool config.
 	prova.test("`prova run ut` adopts the account despite the project's own nextest config", {
+		covers = L .. "ut-composes",
 		requires = { "cargo", "cargo-nextest" },
 	}, function(t)
 		local tree = t:use(workspace)
@@ -387,6 +422,7 @@ local bin_only = prova.fixture("bin-only-app", Scope.File, function(ctx)
 end)
 
 prova.test("a binary-only project's census counts its binary, never an error as zero", {
+	covers = L .. "census-counts-binaries",
 	requires = { "cargo" },
 }, function(t)
 	local tree = t:use(bin_only)
@@ -400,7 +436,9 @@ end)
 
 -- A parent whose projects are gated by something other than GitHub Actions composes this with the
 -- `no-ci` switch: the quality surface lands whole, and no workflow does. Red with the switch ignored.
-prova.test("the no-ci switch renders the quality surface and no .github", function(t)
+prova.test("the no-ci switch renders the quality surface and no .github", {
+	covers = C .. "no-ci",
+}, function(t)
 	local dir = t:tempdir()
 	fs.write(dir .. "/Cargo.toml", '[package]\nname = "gated-elsewhere"\nversion = "0.1.0"\nedition = "2021"\n')
 	archetect.render({ source = ARCHETYPE, destination = dir, switches = { "no-ci" } })

@@ -15,9 +15,14 @@
 --- then resolves that key is prova's business, proven in its own suite
 --- (`proofs/spec/registry/archetypes_test.lua`).
 
+-- The design doc this suite discharges.
+local G = "docs/design/registry.md#"
+
 local manifest = yaml.decode(fs.read(prova.root .. "/archetype.yaml"))
 
-prova.test("archetype.yaml declares the registry identity a registration derives from", function(t)
+prova.test("archetype.yaml declares the registry identity a registration derives from", {
+  covers = { G .. "init-key", G .. "in-package-deny" },
+}, function(t)
   local prova_block = manifest.prova
   t:expect(prova_block ~= nil, "archetype.yaml must carry a `prova:` block"):is_true()
 
@@ -31,7 +36,9 @@ prova.test("archetype.yaml declares the registry identity a registration derives
   t:expect(prova_block.in_package):equals("deny")
 end)
 
-prova.test("the declared identity is well-formed for a registry entry", function(t)
+prova.test("the declared identity is well-formed for a registry entry", {
+  covers = G .. "identity-well-formed",
+}, function(t)
   local prova_block = manifest.prova or {}
 
   -- `in_package` must be a value prova's resolver understands. An unknown string degrades to "deny"

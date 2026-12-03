@@ -95,6 +95,20 @@ the baseline file schedules a paydown.
 with no answers), so if a prompt is ever added, the headless render starts failing and the
 interface change becomes visible rather than silent.
 
+## Design
+
+The archetype's behavior is specified in four design documents:
+
+- [Retrofit](docs/design/retrofit.md): what a render writes into your project, and what it leaves
+  alone.
+- [Lanes](docs/design/lanes.md): what the rendered project's inner loop, quality gates, unit tests
+  and coverage ratchet do.
+- [CI](docs/design/ci.md): the GitHub Actions workflows a render writes, and the `no-ci` switch.
+- [Registry identity](docs/design/registry.md): what `archetype.yaml` declares so a registry can
+  list the archetype.
+
+Where this README and the design documents disagree, the design documents are the specification.
+
 ## Testing locally
 
 The archetype carries its own black-box proof suite: build host projects in tempdirs (a legacy
@@ -107,6 +121,25 @@ prova                             # the archetype's own proofs (needs cargo; nex
                                   # gate their legs via requires and skip visibly when absent)
 PROVA_BIN=/path/to/prova prova    # pin the binary under test
 ```
+
+### The spec chain
+
+Each normative statement in the design documents carries a `<!-- claim: id -->` anchor, and each
+proof names the claims it proves with `covers`. The root `prova.toml` declares `docs/design` as
+Prova's spec source, which links the documents, the claims and the proofs into one chain.
+
+From the repository root, use the following commands:
+
+- Run the proofs: `prova` (CI runs `prova --profile ci`, which fails when a tool is missing)
+- List claims that no proof covers: `prova owed`
+- List proofs that no claim backs: `prova specs backfill`
+- Check that every claim's proof ran and passed in the last run: `prova attest`
+
+`prova attest` reads the last run, so run the suite first. A skipped proof attests nothing: on a
+machine without jscpd, the precheck proof skips and `prova attest` names its claim. When you change
+the archetype's behavior, update the design document first, then the proof that covers the claim,
+then the template. The `Proofs` workflow runs the suite, then `prova attest` and
+`prova specs backfill`, on every pull request.
 
 While iterating before cutting a `v1` tag, render against the local working copy with `--local`:
 

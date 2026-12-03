@@ -4,5 +4,18 @@
 [run]
 proofs = ["proofs"]
 
+# CI guarantees every tool the suite drives. Locally a missing tool skips the proofs that need it;
+# under this profile it fails the run before anything executes. `prova attest` refuses a claim
+# whose proof skipped, so a runner that lost a tool fails here first, naming the tool.
+[profiles.ci]
+must_run = ["cargo", "cargo-nextest", "cargo-llvm-cov", "jscpd"]
+
 [luals]
 manage = "auto" # this repo already owns its .luarc.json; prova stays a guest
+
+# The design docs are the spec: each normative sentence in docs/design/ carries a
+# `<!-- claim: id -->` anchor, and each proof names the claims it discharges with `covers`.
+# `prova owed` lists claims no proof covers; `prova specs backfill` lists proofs no claim backs.
+[[specs.source]]
+type = "directory"
+path = "docs/design"

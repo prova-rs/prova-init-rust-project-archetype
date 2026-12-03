@@ -35,7 +35,20 @@ jobs:
       # `version:` is pinned deliberately rather than taking the action's default: the rendered
       # manifest requires prova >= 0.30 (the line that reads `[capabilities]` and retired the
       # `config` companion). Bump this in the same change that moves the `v1` tag.
+      #
+      # The `ci` profile `must_run`s every tool installed above, so a runner that lost one fails
+      # here, naming it, instead of skipping proofs that the attest step below would then refuse.
       - name: Run the archetype's proofs
         uses: prova-rs/run-action@v1
         with:
-          version: v0.30.13
+          version: v0.30.15
+          profile: ci
+
+      # The design docs are the spec (docs/design/): every claim there must be evidenced by a
+      # proof that passed in the run above, and every proof must be backed by a claim. The action
+      # leaves prova on PATH and the run record in .prova/var/.
+      - name: Every claim proven
+        run: prova attest
+
+      - name: Every proof backed by a claim
+        run: prova specs backfill
