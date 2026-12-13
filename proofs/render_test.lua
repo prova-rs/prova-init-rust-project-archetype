@@ -132,8 +132,8 @@ prova.test("a fresh render uses no retired prova surface", {
 
 	-- The floor that makes an older prova refuse up front: a `>=` range, never a bare version.
 	local manifest = fs.read(tree.path .. "/.prova/prova.toml")
-	t:expect(manifest:match("\n%[requires%]\nprova = \">= 0%.30\"\n") ~= nil,
-		"the manifest declares [requires] prova = \">= 0.30\""):is_true()
+	t:expect(manifest:match("\n%[requires%]\nprova = \">= 0%.30%.30\"\n") ~= nil,
+		"the manifest declares [requires] prova = \">= 0.30.30\""):is_true()
 end)
 
 prova.test("the project's own files survive the render untouched", {
@@ -334,10 +334,35 @@ prova.describe("the retrofitted legacy app", function()
 		run_gates(t, tree, "proofs.yaml", "quality")
 	end)
 
-	-- A ship's pre-check (ergon:E/prova-cheap-tag): `prova run precheck` runs exactly the proofs that
+	-- Clippy rebuilds a workspace's crates when its lint flags change, so a wall and a census that ask for different
+	-- lints rebuild the project twice in every run. The compiler is wrapped in a script that keeps each call.
+	prova.test("a second `prova run quality` with nothing changed compiles nothing", {
+		covers = L .. "clippy-builds-once",
+		requires = { "cargo", "jscpd" },
+	}, function(t)
+		local tree = t:use(app)
+		local dir = t:tempdir()
+		local calls, wrapper = dir .. "/calls", dir .. "/rustc"
+		fs.write(wrapper, '#!/bin/sh\ncase "$*" in *"--crate-name legacy_app"*) echo "$*" >> "' .. calls .. '" ;; esac\nexec "$@"\n')
+		shell.run({ "chmod", "+x", wrapper })
+		local function quality()
+			return shell.run(PROVA .. " run quality --update-baseline",
+				{ cwd = tree.path, merge_stderr = true, timeout = "1800s", env = { RUSTC_WRAPPER = wrapper } })
+		end
+		-- Written again, so this run has something to compile whatever ran before it.
+		local lib = tree.path .. "/src/lib.rs"
+		fs.write(lib, fs.read(lib))
+		quality()
+		t:expect(fs.exists(calls), "the wrapper sees the compiler's calls"):is_true()
+		fs.write(calls, "")
+		local again = quality()
+		t:expect(again.code, "still green: " .. (again.stdout or "")):equals(0)
+		t:expect(fs.read(calls), "compiled again with nothing changed"):equals("")
+	end)
+
+	-- A pre-push check: `prova run precheck` runs exactly the proofs that
 	-- read the tree and never compile, tagged `static` (the file-size and duplication ratchets), within
-	-- its 60s budget, so `horai ship` learns a cheap red in seconds, never a sweep. Run after the
-	-- ritual, where the floors exist, as a ship would meet it.
+	-- its 60s budget, so a cheap red costs seconds. Run after the ritual, where the floors exist.
 	prova.test("`prova run precheck` runs exactly the static proofs, within its budget", {
 		covers = L .. "precheck-static",
 		requires = { "cargo", "jscpd" },
@@ -510,9 +535,96 @@ prova.describe("the retrofitted workspace", function()
 	end)
 end)
 
+-- A project whose integration test starts its own daemon. The daemon keeps a line for each start, and the test is green
+-- only if one came before its own.
+local daemon_app = prova.fixture("daemon-app", Scope.File, function(ctx)
+	local dir = ctx:tempdir()
+	fs.mkdir(dir .. "/src")
+	fs.mkdir(dir .. "/tests")
+	fs.write(dir .. "/Cargo.toml", '[package]\nname = "demod"\nversion = "0.1.0"\nedition = "2021"\n')
+	fs.write(dir .. "/src/main.rs", table.concat({
+		"use std::io::Write;",
+		"fn main() {",
+		'    let starts = concat!(env!("CARGO_MANIFEST_DIR"), "/starts");',
+		"    let mut kept = std::fs::OpenOptions::new().create(true).append(true).open(starts).expect(\"starts\");",
+		'    writeln!(kept, "{:?}", std::env::args().skip(1).collect::<Vec<_>>()).expect("written");',
+		"}",
+		"",
+	}, "\n"))
+	fs.write(dir .. "/tests/starts.rs", table.concat({
+		"#[test]",
+		"fn a_start_came_before_this_one() {",
+		'    let starts = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/starts")).unwrap_or_default();',
+		'    assert_eq!(starts, "[\\"--version\\"]\\n", "started once before any test");',
+		'    assert!(std::process::Command::new(env!("CARGO_BIN_EXE_demod")).status().expect("starts").success());',
+		"}",
+		"",
+	}, "\n"))
+	return archetect.render({ source = ARCHETYPE, destination = dir })
+end)
+
+prova.test("a program named in first_run starts once before any test does", {
+	covers = L .. "ut-first-run",
+	requires = { "cargo", "cargo-nextest" },
+}, function(t)
+	local tree = t:use(daemon_app)
+	local r, summary = run_suite(tree.path, "run ut")
+	t:expect(r.code, "with nothing named the test is the first to start it"):never():equals(0)
+	t:expect(summary.failed > 0, "and says so"):is_true()
+	fs.remove_all(tree.path .. "/starts")
+	local suite = tree.path .. "/proofs/ut/suite.lua"
+	fs.write(suite, fs.read(suite) .. '\nrequire("prova.cargo").configure { first_run = { "demod" } }\n')
+	r, summary = run_suite(tree.path, "run ut")
+	t:expect(r.code, "prova run ut exited non-zero:\n" .. (r.stdout or "") .. (r.stderr or "")):equals(0)
+	t:expect(summary.failed, "failures"):equals(0)
+end)
+
+-- The wall reads clippy's findings itself, so each kind it must refuse is planted: a compiler warning, a clippy lint, and
+-- one in test code. An unwrap beside them is the census's.
+prova.test("a clippy warning fails the quality run by name, and an unwrap is left to the census", {
+	covers = L .. "clippy-wall",
+	requires = { "cargo" },
+}, function(t)
+	local dir = t:tempdir()
+	fs.mkdir(dir .. "/src")
+	fs.write(dir .. "/Cargo.toml", '[package]\nname = "warned"\nversion = "0.1.0"\nedition = "2021"\n')
+	local clean = 'pub fn first(of: &str) -> char {\n    of.chars().next().unwrap()\n}\n'
+	fs.write(dir .. "/src/lib.rs", clean)
+	archetect.render({ source = ARCHETYPE, destination = dir })
+	local function wall()
+		return shell.run({ PROVA, "-s", "quality", "proofs/quality/clippy.prova.lua" },
+			{ cwd = dir, merge_stderr = true, timeout = "1800s" })
+	end
+	local r = wall()
+	t:expect(r.code, "an unwrap alone is the census's to count: " .. (r.stdout or "")):equals(0)
+	for lint, planted in pairs({
+		["unused variable"] = "pub fn idle() {\n    let spare = 1;\n}\n",
+		["needless_return"] = "pub fn two() -> u8 {\n    return 2;\n}\n",
+		["bool_assert_comparison"] = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        assert_eq!(super::first(\"a\") == 'a', true);\n    }\n}\n",
+	}) do
+		fs.write(dir .. "/src/lib.rs", clean .. "\n" .. planted)
+		r = wall()
+		t:expect(r.code, lint .. " is refused"):never():equals(0)
+		t:expect(r.stdout or "", "and named"):contains(lint)
+	end
+end)
+
+-- The answer a parent hands in writes the same line the proof above adds by hand.
+prova.test("the first_run answer names the program from the start", { covers = L .. "ut-first-run" }, function(t)
+	local line = '\nrequire("prova.cargo").configure { first_run = { "demod" } }\n'
+	local suite = "/proofs/ut/suite.lua"
+	local dir = t:tempdir() -- one per test, however often it is asked for
+	fs.mkdir(dir .. "/named")
+	fs.mkdir(dir .. "/bare")
+	local named = archetect.render({ source = ARCHETYPE, destination = dir .. "/named", answers = { first_run = "demod" } })
+	t:expect(fs.read(named.path .. suite):find(line, 1, true) ~= nil, "named"):is_true()
+	local bare = archetect.render({ source = ARCHETYPE, destination = dir .. "/bare" })
+	t:expect(fs.read(bare.path .. suite):find("\nrequire", 1, true), "nothing named, nothing configured"):is_nil()
+end)
+
 -- A binary-only project: no library target. `cargo clippy --lib --bins` errors there ("no library
--- targets found"), and the census once counted that error as 0 of everything, a vacuous green on
--- Herald's main until 2026-11-11. The census must count the binary's .unwrap(), and a clippy that
+-- targets found"), and the census once counted that error as 0 of everything, a vacuous green.
+-- The census must count the binary's .unwrap(), and a clippy that
 -- did not run clean must fail, never read as zero.
 local bin_only = prova.fixture("bin-only-app", Scope.File, function(ctx)
 	local dir = ctx:tempdir()

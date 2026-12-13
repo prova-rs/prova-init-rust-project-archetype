@@ -41,6 +41,9 @@ if file.exists("docs/design/quality-bar.md", dest) then
 		.. "`prova owed` lists any that dangle"
 end
 
+-- One optional answer, never asked for: `first_run`, the program a project's tests start, which a parent
+-- that writes one hands in so proofs/ut/suite.lua names it from the start.
+
 -- ── Render ──────────────────────────────────────────────────────────────
 directory.render("contents", context)
 -- The CI half: GitHub Actions workflows running the same profiles through prova-rs/run-action. A

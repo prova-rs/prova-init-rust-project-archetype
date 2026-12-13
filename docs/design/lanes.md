@@ -19,7 +19,7 @@ throws. Plain `prova` stays fast.
 
 ## Quality gates and the ritual
 
-`prova run quality` runs clippy at `-D warnings` and ratchets four counts: production `.unwrap()`
+`prova run quality` holds clippy's warnings at zero and ratchets four counts: production `.unwrap()`
 and `.expect()` calls, functions past clippy's line limit, files past 1500 lines, and token-level
 clones.
 
@@ -36,6 +36,14 @@ member of a workspace counts the same as one in a single crate's `src/`.
 The unwrap census counts a binary-only crate's calls. A clippy that does not run clean fails the
 census instead of reading as zero.
 
+<!-- claim: clippy-wall -->
+One clippy warning or error fails the run and is printed, in test code too. The warnings the census
+counts are the one exception: they are ratcheted, not refused.
+
+<!-- claim: clippy-builds-once -->
+The two clippy proofs ask for the same lints, so neither undoes the build the other left. Run again
+with nothing changed, `prova run quality` compiles nothing.
+
 <!-- claim: precheck-static -->
 `prova run precheck` runs exactly the proofs that read the tree and never compile: the file-size
 and duplication ratchets. It finishes within its 60-second budget.
@@ -49,6 +57,13 @@ account. The junit artifact lands at `target/nextest/prova/junit.xml`.
 <!-- claim: ut-composes -->
 `prova run ut` works beside your own `.config/nextest.toml`, because its profile arrives as nextest
 tool config.
+
+<!-- claim: ut-first-run -->
+A program the tests start can be named in `proofs/ut/suite.lua`, as `first_run`. It is run once after
+the build and before any test, so a machine that examines a fresh program at its first start does so
+before a test is timing it. With nothing named, the run is a plain `cargo nextest run`.
+An archetype that composes this one, and knows the program it writes, names it with the answer
+`first_run`.
 
 ## Coverage
 

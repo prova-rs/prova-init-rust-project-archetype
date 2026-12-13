@@ -34,8 +34,8 @@ description = "code-quality gates: clippy -D warnings, the unwrap/expect ratchet
 proofs      = ["quality"]
 switches    = ["quality"]
 
-# A ship's pre-check (Horai's `horai ship`, before it queues a sweep): the proofs that read the tree and
-# never compile, tagged `static`, on a budget, so a cheap red costs seconds and never a sweep. Two of
+# A pre-push check, before anything long runs: the proofs that read the tree and
+# never compile, tagged `static`, on a budget, so a cheap red costs seconds. Two of
 # them are quality ratchets (file sizes and duplication), behind the `quality` switch, so this profile
 # throws it. The budget makes a slow or compiling proof tagged here go red, never quiet.
 [profiles.precheck]
@@ -113,7 +113,7 @@ path = "docs/design"
 
 # Declare the prova this suite needs, and an older binary says so up front instead of failing
 # mid-run on a feature it does not have. Write `>=`: the value is a semver RANGE, so a bare
-# version would mean `^x.y` and refuse the next minor. 0.30 is the line that reads `[capabilities]`
-# in the manifest and retired the `config` companion this archetype used to render.
+# version would mean `^x.y` and refuse the next minor. 0.30.30 is the first whose `prova.cargo` runs
+# a fresh program once before the tests that start it (`first_run`, proofs/ut/suite.lua).
 [requires]
-prova = ">= 0.30"
+prova = ">= 0.30.30"

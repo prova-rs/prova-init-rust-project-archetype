@@ -41,6 +41,51 @@ function lib.src_roots(meta)
 	return roots
 end
 
+--- The lints the census (proofs/quality/unwrap.prova.lua) counts. The clippy wall asks for them too and leaves their
+--- warnings to the census: clippy rebuilds every workspace crate when the flags after `--` change, so two proofs that
+--- asked for different lints would each undo the build the other had left, in every run, with nothing changed.
+lib.CENSUS_LINTS = { "clippy::unwrap_used", "clippy::expect_used", "clippy::too_many_lines" }
+
+--- A clippy command line asking for the census's lints. The flags before `--` may differ from one proof to the next.
+---@param ... string flags that go before `--`
+---@return string[]
+function lib.clippy(...)
+	local argv = { "cargo", "clippy", "--workspace", "--all-features", ... }
+	argv[#argv + 1] = "--"
+	for _, lint in ipairs(lib.CENSUS_LINTS) do
+		argv[#argv + 1] = "-W"
+		argv[#argv + 1] = lint
+	end
+	return argv
+end
+
+--- What the wall holds at zero: each warning and error in clippy's `--message-format=json` stream, as it was printed.
+--- A census lint's warning is left out; one the source denies is an error, and is kept. A finding compiled for two
+--- targets (a library and its tests) is said once, and the "N warnings emitted" line, with no lint and no place, never.
+---@param stdout string
+---@return string[]
+function lib.clippy_findings(stdout)
+	local counted = {}
+	for _, lint in ipairs(lib.CENSUS_LINTS) do
+		counted[lint] = true
+	end
+	local found, seen = {}, {}
+	for line in stdout:gmatch("[^\n]+") do
+		local ok, said = pcall(json.decode, line)
+		local msg = ok and type(said) == "table" and said.reason == "compiler-message" and said.message
+		if msg and (msg.level == "warning" or msg.level:find("^error")) then
+			local code = type(msg.code) == "table" and msg.code.code or ""
+			local text = msg.rendered or msg.message
+			local summary = code == "" and #(msg.spans or {}) == 0
+			if not summary and not (msg.level == "warning" and counted[code]) and not seen[text] then
+				seen[text] = true
+				found[#found + 1] = text
+			end
+		end
+	end
+	return found
+end
+
 --- Build the workspace once per proof file that asks, so black-box proofs drive the SAME
 --- artifacts a user would run. Grow this into your project's real boot surface (build + start
 --- the service, hand back its address, defer the shutdown).

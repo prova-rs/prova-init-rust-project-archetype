@@ -19,13 +19,16 @@
 -- The `prova` profile (junit emission, fail-fast off) ships in .prova/nextest.toml and reaches
 -- nextest as TOOL config — composing under, never colliding with, the project's own
 -- .config/nextest.toml. A repo-defined [profile.prova] would win, deliberately.
+-- `cargo.conduct` is a plain run until proofs/ut/suite.lua configures it.
+local cargo = require("prova.cargo")
 local deputy = prova.fixture("nextest-junit", Scope.File, function()
 	local artifact = prova.root .. "/target/nextest/prova/junit.xml"
 	fs.remove_all(artifact)
-	shell.run(
+	cargo.conduct(
 		{ "cargo", "nextest", "run", "--workspace", "--profile", "prova",
 			"--tool-config-file", "prova:" .. prova.root .. "/.prova/nextest.toml" },
-		{ cwd = prova.root, merge_stderr = true, timeout = "1800s" }
+		{ cwd = prova.root, merge_stderr = true, timeout = "1800s" },
+		{ artifact = artifact }
 	)
 	return artifact
 end)

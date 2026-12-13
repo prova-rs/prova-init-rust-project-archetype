@@ -33,15 +33,14 @@ jobs:
       # registered one.
       #
       # `version:` is pinned deliberately rather than taking the action's default: the rendered
-      # manifest requires prova >= 0.30 (the line that reads `[capabilities]` and retired the
-      # `config` companion). Bump this in the same change that moves the `v1` tag.
+      # manifest requires prova >= 0.30.30 (the first with prova.cargo's `first_run`). Bump this in the same change that moves the `v1` tag.
       #
       # The `ci` profile `must_run`s every tool installed above, so a runner that lost one fails
       # here, naming it, instead of skipping proofs that the attest step below would then refuse.
       - name: Run the archetype's proofs
         uses: prova-rs/run-action@v1
         with:
-          version: v0.30.15
+          version: v0.30.30
           profile: ci
 
       # The design docs are the spec (docs/design/): every claim there must be evidenced by a

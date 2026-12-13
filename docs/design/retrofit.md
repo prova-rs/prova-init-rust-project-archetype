@@ -31,7 +31,7 @@ No template marker survives a render. Every file it writes is free of `{{`, `{%`
 GitHub Actions `${{ }}` expressions.
 
 <!-- claim: requires-floor -->
-The rendered manifest declares `[requires] prova = ">= 0.30"`, so an older prova refuses the suite
+The rendered manifest declares `[requires] prova = ">= 0.30.30"`, so an older prova refuses the suite
 up front instead of failing mid-run on a feature it lacks.
 
 <!-- claim: no-retired-surface -->
