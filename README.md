@@ -42,8 +42,7 @@ owning its own prompts, README, and announcement.
 <project>/                      ← your existing project, untouched where it has opinions
 ├── clippy.toml                 function-size threshold (lands only if absent; clippy's default matches)
 ├── .github/workflows/
-│   ├── proofs.yaml             CI legs: black-box suite (ci), quality gates, unit tests
-│   └── coverage.yaml           nightly + on-demand coverage ratchet
+│   └── proofs.yaml             CI legs (ci, quality, ut, coverage) and the one `Prova` gate over them
 ├── docs/design/
 │   └── quality-bar.md          the spec, started: claims the starter proofs cover with `covers`
 ├── proofs/
@@ -60,10 +59,9 @@ owning its own prompts, README, and announcement.
 
 The rendered project carries the docs → claims → proofs chain from its first commit:
 `.prova/prova.toml` declares `docs/design` as its spec source, and every starter proof covers a
-claim in `quality-bar.md`. Each CI job runs its leg, then `prova attest <id>` for the claims that
-leg proves, and the `proofs` job also runs `prova specs backfill`. `prova attest` reads only the
-last run, and the legs run in separate jobs, so a bare `prova attest` there would refuse the claims
-another job proves.
+claim in `quality-bar.md`. Each CI leg runs in its own job and keeps its run record. The `Prova`
+job, the one check to require, needs every leg, then runs `prova attest` with a `--record` for
+each leg's record and `prova specs backfill`. A new claim needs no change to the workflow.
 
 The `.github/workflows/` half is skipped by the `no-ci` switch, for a parent archetype whose projects are
 gated by something other than GitHub Actions: the quality surface and its profiles land the same either way.

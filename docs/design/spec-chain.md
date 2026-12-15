@@ -19,19 +19,21 @@ Every rendered proof covers an anchor in `quality-bar.md`. In a fresh render,
 The retrofit can't know what your project does, so the black-box placeholder covers a backlog item,
 not a claim. `prova owed` lists it, and `prova attest` owes nothing for it until you promote it.
 
-## One run, one lane
+## Every lane, one gate
 
-`prova attest` reads the last run. Each lane is its own run, and CI runs each lane in its own job.
-So the rendered starter claims map one to a lane: `workspace-builds` to the black-box suite,
-`quality-floors` to `quality`, `unit-tests-pass` to `ut` and `coverage-floor` to `coverage`.
+Each lane is its own run, and CI runs each lane in its own job. The rendered starter claims map one
+to a lane: `workspace-builds` to the black-box suite, `quality-floors` to `quality`,
+`unit-tests-pass` to `ut` and `coverage-floor` to `coverage`. Each job keeps its run record, and
+`prova attest --record <a> --record <b> …` reads them all as one account: a claim proven in any
+record is evidence, and a red in any record wins.
 
-<!-- claim: lane-attests -->
-After each lane runs, the commands its CI job runs after the suite exit 0: `prova attest` for the
-lane's claim, and in the black-box job, `prova specs backfill`.
+<!-- claim: gate-attests -->
+After the first-run ritual, with one run record per lane laid out as the run's artifacts are, the
+rendered gate's own script exits 0: every claim attested, every proof backed.
 
-<!-- claim: sweep-attests -->
-After the first-run ritual, a run of every lane (`prova -s quality,ut,coverage`) exits 0, and a bare
-`prova attest` after it attests every claim.
+<!-- claim: gate-wants-every-leg -->
+The rendered gate's script exits non-zero when a leg's record is missing, and its first step exits
+non-zero when any leg did not succeed.
 
 ## Unit tests
 

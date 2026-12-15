@@ -102,11 +102,12 @@ must_run = ["cargo"]
 #
 #   prova owed             claims no proof covers
 #   prova specs backfill   proofs no claim backs (non-zero while any exists)
-#   prova attest           every claim's proof ran and passed in the LAST run (non-zero otherwise)
+#   prova attest           every claim's proof ran and passed (non-zero otherwise)
 #
-# `attest` reads one run, and each lane is its own run — so CI attests each lane's claims by id in
-# that lane's job, and a bare `prova attest` holds after a run of every lane
-# (`prova -s quality,ut,coverage`). `prova learn claims`.
+# Each lane is its own run. Locally, a bare `prova attest` holds after a run of every lane
+# (`prova -s quality,ut,coverage`). In CI each lane's job keeps its run record, and the `Prova` job
+# attests every claim over all of them (`prova attest --record a.json --record b.json …`).
+# `prova learn evidence`.
 [[specs.source]]
 type = "directory"
 path = "docs/design"

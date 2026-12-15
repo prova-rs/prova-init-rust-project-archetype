@@ -103,7 +103,6 @@ local EXPECTED_FILES = {
 	"proofs/coverage/coverage.prova.lua",
 	"docs/design/quality-bar.md",
 	".github/workflows/proofs.yaml",
-	".github/workflows/coverage.yaml",
 }
 
 prova.test("a headless render lays out the quality surface, fully rendered", {
@@ -144,36 +143,42 @@ prova.test("the project's own files survive the render untouched", {
 	t:expect(fs.read(tree.path .. "/.gitignore"), ".gitignore is preserved, not merged"):equals(HOST_GITIGNORE)
 end)
 
---- The `run:` commands the job running `profile` executes AFTER its run-action step, in order.
-local function ci_gates(tree, file, profile)
-	local doc = yaml.decode(fs.read(tree.path .. "/.github/workflows/" .. file))
-	for _, job in pairs(doc.jobs) do
-		local after, gates = false, {}
-		for _, step in ipairs(job.steps) do
-			if after and step.run then
-				gates[#gates + 1] = (step.run:gsub("%s+$", ""))
-			end
-			if step.uses and step.uses:find("prova%-rs/run%-action") and step["with"].profile == profile then
-				after = true
-			end
-		end
-		if after then
-			return gates
+-- The legs a render's CI runs: job id → the profile its run-action step runs.
+local LEGS = { proofs = "ci", quality = "quality", ut = "ut", coverage = "coverage" }
+
+--- The rendered Proofs workflow, decoded.
+local function workflow(tree)
+	return yaml.decode(fs.read(tree.path .. "/.github/workflows/proofs.yaml"))
+end
+
+--- The `run:` script of the step named `name` in the rendered `Prova` gate job.
+local function gate_step(tree, name)
+	for _, step in ipairs(workflow(tree).jobs.prova.steps) do
+		if step.name == name then
+			return step.run
 		end
 	end
 	return nil
 end
 
---- Run, in the rendered tree, exactly the commands its CI job runs after `profile`'s leg — with
---- `prova` swapped for the binary under test — and expect each to exit 0.
-local function run_gates(t, tree, file, profile)
-	local gates = ci_gates(tree, file, profile)
-	t:expect(gates ~= nil and #gates > 0, "the " .. profile .. " job runs gates after its leg"):is_true()
-	for _, cmd in ipairs(gates or {}) do
-		local argv = cmd:gsub("^prova ", PROVA .. " ")
-		local r = shell.run(argv, { cwd = tree.path, merge_stderr = true, timeout = "120s" })
-		t:expect(r.code, "`" .. cmd .. "` after the " .. profile .. " leg:\n" .. (r.stdout or "")):equals(0)
+--- Run a gate step's script as its job would, with `env` over the job's: `prova` on PATH is the
+--- binary under test.
+local function run_gate_step(tree, name, env)
+	local script = gate_step(tree, name)
+	local path = os.getenv("PATH") or ""
+	if PROVA:find("/", 1, true) then
+		path = PROVA:match("^(.*)/[^/]*$") .. ":" .. path
 	end
+	env = env or {}
+	env.PATH = path
+	return shell.run({ "bash", "-c", script }, { cwd = tree.path, env = env, merge_stderr = true, timeout = "300s" })
+end
+
+--- Where a leg's record lands, laid out as the gate's download step lays out the run's artifacts.
+local function record_path(root, job)
+	local dir = root .. "/records/prova-results-" .. job .. "-Linux-X64"
+	shell.run({ "mkdir", "-p", dir })
+	return dir .. "/last-run.json"
 end
 
 -- The chain lands whole: the manifest declares the spec, the starter doc anchors the claims, and
@@ -217,47 +222,83 @@ end)
 -- The CI half of "works out of the box": valid YAML, and every leg wired to run-action with the
 -- profile it claims — a `{% raw %}` slip or a renamed action would leave plausible-looking files
 -- and the CI silently doing nothing.
-prova.test("the generated CI workflows are valid and run the profile legs via run-action", {
-	covers = { C .. "ci-legs", C .. "coverage-nightly", C .. "ci-attests" },
+prova.test("the generated CI runs every leg through run-action, and one Prova job gates them", {
+	covers = { C .. "ci-legs", C .. "ci-attests" },
 }, function(t)
 	local tree = t:use(app)
+	t:expect(tree.path .. "/.github/workflows/coverage.yaml", "coverage is a leg, not a nightly"):never():exists()
 
-	local proofs_doc = yaml.decode(fs.read(tree.path .. "/.github/workflows/proofs.yaml"))
-	t:expect(proofs_doc.name):equals("Proofs")
-	t:expect(proofs_doc.on.pull_request ~= nil, "must run on pull requests"):equals(true)
-	t:expect(proofs_doc.on.push.branches):equals({ "main" })
+	local doc = workflow(tree)
+	t:expect(doc.name):equals("Proofs")
+	t:expect(doc.on.pull_request ~= nil, "must run on pull requests"):equals(true)
+	t:expect(doc.on.push.branches):equals({ "main" })
+	t:expect(doc.env.PROVA_VERSION:match("^v%d+%.%d+%.%d+$") ~= nil, "one pinned prova: " .. tostring(doc.env.PROVA_VERSION))
+		:is_true()
 
-	local profiles = {}
-	for _, job in pairs(proofs_doc.jobs) do
+	for id, profile in pairs(LEGS) do
+		local job = doc.jobs[id]
+		t:expect(job ~= nil, "a job " .. id .. " runs the " .. profile .. " leg"):is_true()
+		t:expect(job.name):equals("Prova (" .. profile .. ")")
+		local leg, after = nil, {}
 		for _, step in ipairs(job.steps) do
-			if step.uses and step.uses:find("prova%-rs/run%-action") then
-				profiles[step["with"].profile] = true
+			if leg and step.run then
+				after[#after + 1] = step.run
+			end
+			if step.uses and step.uses:find("^prova%-rs/run%-action@") then
+				leg = step
 			end
 		end
-	end
-	for _, want in ipairs({ "ci", "quality", "ut" }) do
-		t:expect(profiles[want] ~= nil, "a job runs run-action with profile " .. want):equals(true)
-	end
-
-	local cov_doc = yaml.decode(fs.read(tree.path .. "/.github/workflows/coverage.yaml"))
-	t:expect(cov_doc.on.schedule ~= nil, "coverage runs on a schedule"):equals(true)
-
-	-- The spec gate: after its leg, each job attests its own claim by id, and the black-box job
-	-- also backfills. Steps BEFORE the leg would attest a run that has not happened.
-	local want_gates = {
-		ci = { "prova attest workspace-builds", "prova specs backfill" },
-		quality = { "prova attest quality-floors" },
-		ut = { "prova attest unit-tests-pass" },
-		coverage = { "prova attest coverage-floor" },
-	}
-	for profile, want in pairs(want_gates) do
-		local file = profile == "coverage" and "coverage.yaml" or "proofs.yaml"
-		t:expect(ci_gates(tree, file, profile), "the " .. profile .. " job's steps after its leg"):equals(want)
+		t:expect(leg ~= nil and leg["with"].profile, id .. " runs run-action"):equals(profile)
+		t:expect(leg["with"].version, id .. " runs the pinned prova"):equals("${{ env.PROVA_VERSION }}")
+		t:expect(after, id .. " runs nothing after its leg: the gate attests"):equals({})
 	end
 
-	-- No un-rendered template markers survived the `{% raw %}` wrappers.
+	local gate = doc.jobs.prova
+	t:expect(gate.name, "the one check to require"):equals("Prova")
+	t:expect(gate["if"], "a failed leg reports here, never skips it"):equals("always()")
+	local needs = {}
+	for _, n in ipairs(gate.needs) do
+		needs[n] = true
+	end
+	t:expect(needs):equals({ proofs = true, quality = true, ut = true, coverage = true })
+	local download
+	for _, step in ipairs(gate.steps) do
+		if step.uses and step.uses:find("^actions/download%-artifact@") then
+			download = step
+		end
+	end
+	t:expect(download ~= nil and download["with"].pattern, "the gate takes every leg's record"):equals("prova-results-*")
+	local check = gate_step(tree, "Every claim proven, every proof backed") or ""
+	t:expect(check):contains('prova attest "${records[@]}"')
+	t:expect(check):contains("--record")
+	t:expect(check):contains("prova specs backfill")
+
+	-- No un-rendered template markers survived the `{% raw %}` wrapper.
 	t:expect(fs.read(tree.path .. "/.github/workflows/proofs.yaml")):never():contains("{%")
-	t:expect(fs.read(tree.path .. "/.github/workflows/coverage.yaml")):never():contains("{%")
+end)
+
+-- The gate's own scripts, run as its job runs them: a leg that did not succeed fails the first, and
+-- a missing record fails the second before anything is attested. Static: no cargo, no records read.
+prova.test("the rendered gate wants every leg: a failed leg or a missing record is red", {
+	covers = S .. "gate-wants-every-leg",
+}, function(t)
+	local tree = t:use(app)
+	local legs = "Every leg passed"
+	t:expect(run_gate_step(tree, legs, { RESULTS = "success success success success" }).code):equals(0)
+	t:expect(run_gate_step(tree, legs, { RESULTS = "success failure success success" }).code ~= 0, "a failed leg")
+		:is_true()
+	t:expect(run_gate_step(tree, legs, { RESULTS = "success cancelled success success" }).code ~= 0, "a cancelled leg")
+		:is_true()
+
+	local root = t:tempdir()
+	for _, job in ipairs({ "proofs", "quality", "ut" }) do
+		fs.write(record_path(root, job), "{}")
+	end
+	local r = run_gate_step(tree, "Every claim proven, every proof backed", { RUNNER_TEMP = root })
+	t:expect(r.code ~= 0, "three records of four passed:\n" .. (r.stdout or "")):is_true()
+	t:expect(r.stdout or ""):contains("expected 4 run records")
+	local none = run_gate_step(tree, "Every claim proven, every proof backed", { RUNNER_TEMP = t:tempdir() })
+	t:expect(none.code ~= 0, "no records passed:\n" .. (none.stdout or "")):is_true()
 end)
 
 --- Run the retrofitted project's prova with `argv_tail` appended, in JSON mode, and return the
@@ -306,7 +347,7 @@ prova.describe("the retrofitted legacy app", function()
 	-- .unwrap() and the 1600-line file become ratcheted standing debt (1 and 1), not a wall of
 	-- red. The very next run is the green ratchet.
 	prova.test("the quality ritual absorbs existing debt into floors, then the gate holds green", {
-		covers = { L .. "ritual-absorbs-debt", S .. "lane-attests" },
+		covers = L .. "ritual-absorbs-debt",
 		requires = { "cargo" },
 	}, function(t)
 		local tree = t:use(app)
@@ -331,7 +372,6 @@ prova.describe("the retrofitted legacy app", function()
 		local r, summary = run_suite(tree.path, "run quality")
 		t:expect(r.code, "prova run quality exited non-zero after the ritual:\n" .. (r.stderr or "")):equals(0)
 		t:expect(summary.failed, "the quality gate had failures after the ritual"):equals(0)
-		run_gates(t, tree, "proofs.yaml", "quality")
 	end)
 
 	-- Clippy rebuilds a workspace's crates when its lint flags change, so a wall and a census that ask for different
@@ -388,7 +428,7 @@ prova.describe("the retrofitted legacy app", function()
 	-- The deputed leg: one nextest conduct, every case adopted — and the junit artifact where the
 	-- nook's tool config says it lands.
 	prova.test("`prova run ut` conducts nextest and adopts the account", {
-		covers = { L .. "ut-adopts", S .. "lane-attests" },
+		covers = L .. "ut-adopts",
 		requires = { "cargo", "cargo-nextest" },
 	}, function(t)
 		local tree = t:use(app)
@@ -397,12 +437,11 @@ prova.describe("the retrofitted legacy app", function()
 		t:expect(summary.failed, "the ut leg had failures"):equals(0)
 		t:expect(fs.exists(tree.path .. "/target/nextest/prova/junit.xml"),
 			"the junit artifact landed where .prova/nextest.toml declares"):equals(true)
-		run_gates(t, tree, "proofs.yaml", "ut")
 	end)
 
 	-- The coverage ratchet, same ritual shape: establish (red, writes the floor), then hold.
 	prova.test("`prova run coverage` establishes its floor, then ratchets green", {
-		covers = { L .. "coverage-ratchet", S .. "lane-attests" },
+		covers = L .. "coverage-ratchet",
 		requires = { "cargo", "cargo-llvm-cov", "cargo-nextest" },
 	}, function(t)
 		local tree = t:use(app)
@@ -419,36 +458,44 @@ prova.describe("the retrofitted legacy app", function()
 		local r, summary = run_suite(tree.path, "run coverage")
 		t:expect(r.code, "prova run coverage exited non-zero after the ritual:\n" .. (r.stderr or "")):equals(0)
 		t:expect(summary.failed, "the coverage leg had failures after the ritual"):equals(0)
-		run_gates(t, tree, "coverage.yaml", "coverage")
 	end)
 
-	-- The black-box job's leg is the `ci` profile; its gates attest the build claim and backfill.
-	prova.test("the proofs job's gates pass after its `ci` leg", {
-		covers = S .. "lane-attests",
-		requires = { "cargo" },
-	}, function(t)
-		local tree = t:use(app)
-		local r, summary = run_suite(tree.path, "--profile ci")
-		t:expect(r.code, "prova --profile ci exited non-zero:\n" .. (r.stderr or "")):equals(0)
-		t:expect(summary.failed, "the ci leg had failures"):equals(0)
-		run_gates(t, tree, "proofs.yaml", "ci")
-	end)
-
-	-- A bare `prova attest` reads one run, so it holds after a run of every lane: the ritual first
-	-- (the ratchets refuse a run with no floors), then every switch at once.
-	prova.test("after the ritual, a sweep of every lane attests every claim", {
-		covers = S .. "sweep-attests",
-		requires = { "cargo", "cargo-nextest", "cargo-llvm-cov", "jscpd" },
+	-- The reader's path: each leg run as its job runs it, its record laid out as the run's artifacts
+	-- are, then the rendered gate's own script over them. The ritual comes first: the ratchets refuse
+	-- a run with no floors.
+	prova.test("after the ritual, the rendered gate attests every claim over one record per leg", {
+		covers = S .. "gate-attests",
+		requires = { "cargo", "cargo-nextest", "cargo-llvm-cov", "jscpd", "git" },
 	}, function(t)
 		local tree = t:use(app)
 		run_suite(tree.path, "run quality --update-baseline")
 		run_suite(tree.path, "run coverage --update-baseline")
-		local r, summary = run_suite(tree.path, "-s quality,ut,coverage")
-		t:expect(r.code, "the sweep exited non-zero:\n" .. (r.stderr or "")):equals(0)
-		t:expect(summary.failed, "the sweep had failures"):equals(0)
-		local a = shell.run({ PROVA, "attest" }, { cwd = tree.path, merge_stderr = true, timeout = "120s" })
-		t:expect(a.code, "bare `prova attest` after the sweep:\n" .. (a.stdout or "")):equals(0)
-		t:expect(a.stdout or ""):contains("4 of 4 attested")
+		-- Records join only over one tree, and a run records the tree of the checkout it ran in: the
+		-- project is committed, as CI's checkout is, before its legs run.
+		local git = { "git", "-C", tree.path, "-c", "user.name=prova", "-c", "user.email=prova@example.com",
+			"-c", "commit.gpgsign=false" }
+		local function g(...)
+			local argv = { table.unpack(git) }
+			for _, a in ipairs({ ... }) do
+				argv[#argv + 1] = a
+			end
+			local r = shell.run(argv, { merge_stderr = true })
+			t:expect(r.code, table.concat(argv, " ") .. ":\n" .. (r.stdout or "")):equals(0)
+		end
+		if not fs.exists(tree.path .. "/.git") then
+			g("init", "-q")
+		end
+		g("add", "-A")
+		g("commit", "-q", "--allow-empty", "-m", "the retrofit, after the ritual")
+		local root = t:tempdir()
+		for job, profile in pairs(LEGS) do
+			local r, summary = run_suite(tree.path, "--profile " .. profile .. " --record " .. record_path(root, job))
+			t:expect(r.code, "the " .. profile .. " leg:\n" .. (r.stderr or "")):equals(0)
+			t:expect(summary.failed, "the " .. profile .. " leg had failures"):equals(0)
+		end
+		local gate = run_gate_step(tree, "Every claim proven, every proof backed", { RUNNER_TEMP = root })
+		t:expect(gate.code, "the rendered gate over every leg's record:\n" .. (gate.stdout or "")):equals(0)
+		t:expect(gate.stdout or ""):contains("4 of 4 attested")
 	end)
 end)
 
