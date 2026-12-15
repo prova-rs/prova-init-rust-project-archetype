@@ -28,12 +28,12 @@ starts it with `docs/design/quality-bar.md`, whose claims the starter proofs dis
 ```bash
 prova owed               # claims no proof covers
 prova specs backfill     # proofs no claim backs
-prova attest             # every claim's proof ran and passed in the last run
+prova attest             # every claim's proof ran and passed
 ```
 
-`prova attest` reads the last run, so it holds after a run of every lane
-(`prova -s quality,ut,coverage`). CI runs each lane in its own job, and each job attests the claims
-its lane proves by id.
+`prova attest` reads the last run, so locally it holds after a run of every lane
+(`prova -s quality,ut,coverage`). CI runs each lane in its own job and keeps each job's run record;
+the `Prova` job attests every claim over all of them with `--record`.
 
 ## First-run ritual (once)
 

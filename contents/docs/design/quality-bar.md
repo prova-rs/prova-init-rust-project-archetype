@@ -12,19 +12,19 @@ a `<!-- claim: id -->` anchor the line before it, and each proof names the claim
 
 - `prova owed` lists claims that no proof covers.
 - `prova specs backfill` lists proofs that no claim backs, and exits non-zero while any exists.
-- `prova attest` checks that every claim's proof ran and passed in the last run, and exits
-  non-zero otherwise. `prova attest <id>` checks one claim.
+- `prova attest` checks that every claim's proof ran and passed, and exits non-zero otherwise.
+  It reads the last run, or every run record it is given with `--record`. `prova attest <id>`
+  checks one claim.
 
 Anchor a statement only when a proof proves it. Prose without an anchor stays reasoning, not
 contract.
 
 ## The claims, lane by lane
 
-Each claim below is proven by one lane. CI runs each lane in its own job, and `prova attest` reads
-only the last run, so each job attests the claims its lane proves by id. When you add a claim, add
-`prova attest <id>` to the job whose lane proves it in `.github/workflows/`. Locally,
-`prova -s quality,ut,coverage` runs every lane at once, and a bare `prova attest` after it checks
-every claim.
+Each claim below is proven by one lane. CI runs each lane in its own job and keeps its run record,
+and the `Prova` job attests every claim over all of them, so a new claim needs no change to the
+workflow. Locally, `prova -s quality,ut,coverage` runs every lane at once, and a bare
+`prova attest` after it checks every claim.
 
 <!-- claim: workspace-builds -->
 The workspace builds with `cargo build --workspace`, so black-box proofs drive the artifacts a user
@@ -48,7 +48,7 @@ Line coverage from the unit tests never falls below the floor committed in
 `prova run ut` adopts every nextest case into the account, but a case is not a proof, so it can't
 carry `covers`. To bind a claim to one unit test, write a reader proof that finds the named case in
 the account and covers the claim. `proofs/ut/nextest.prova.lua` shows the shape. The reader runs in
-the `ut` lane, so its job attests the claim.
+the `ut` lane, so the `ut` job's record carries the evidence.
 
 ## What this project does
 

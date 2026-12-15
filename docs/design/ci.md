@@ -13,16 +13,16 @@ in CI is the same command as on your machine.
 
 <!-- claim: ci-legs -->
 The rendered `proofs.yaml` is valid YAML and runs on pull requests and on pushes to `main`. Its
-jobs run the `ci`, `quality` and `ut` profiles through `prova-rs/run-action`.
-
-<!-- claim: coverage-nightly -->
-The rendered `coverage.yaml` runs the coverage profile on a schedule, not on every push.
+legs run the `ci`, `quality`, `ut` and `coverage` profiles through `prova-rs/run-action`, one job
+each, named `Prova (<profile>)`, all on the one prova `PROVA_VERSION` names. No leg runs a step
+after its run-action step. Coverage runs on every pull request too: the gate below attests every
+claim from records of one tree, so a nightly record can't stand in for it.
 
 <!-- claim: ci-attests -->
-After its run-action step, each rendered job runs `prova attest` with the id of the claim its leg
-proves. The `proofs` job also runs `prova specs backfill`. A job attests by id because
-`prova attest` reads only the last run, and a bare one would refuse the claims another job proves.
-See [Spec chain](spec-chain.md).
+The rendered `Prova` job is the one check to require. It needs every leg and fails unless each
+succeeded. It then installs that prova, takes each leg's run record from the run's artifacts, and
+runs `prova attest` with a `--record` for each, then `prova specs backfill`. A claim needs no
+change to the workflow: anchor it, cover it, and the gate holds it. See [Spec chain](spec-chain.md).
 
 ## Gating elsewhere
 

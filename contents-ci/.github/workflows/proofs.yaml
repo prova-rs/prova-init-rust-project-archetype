@@ -4,90 +4,155 @@ on:
     branches: [ main ]
   pull_request:
 
-# Three legs, one bar. Every leg is the same run-action (installs a released prova, runs the
-# profile the manifest declares), so local and CI can't drift: `prova run quality` here IS
-# `prova run quality` on your machine.
+permissions:
+  contents: read
+
+# Four legs, one bar, one check. Every leg is the same run-action (installs a released prova, runs
+# the profile the manifest declares), so local and CI can't drift: `prova run quality` here IS
+# `prova run quality` on your machine. Each leg uploads its run record.
 #
 # FIRST-RUN NOTE: the quality and coverage ratchets refuse to pass without a committed baseline, so
-# the quality leg is red until you run the ritual once and commit what it writes —
+# those legs are red until you run the ritual once and commit what it writes —
 #
 #   prova run quality --update-baseline
 #   prova run coverage --update-baseline
 #
-# Pin a specific prova with `with: { version: v0.19.0 }`; omit it to take the action's default.
+# THE SPEC GATE is the `Prova` job: it needs every leg, then runs `prova attest` over all their
+# run records at once. A claim proven in any leg's record is evidence, and a red in any record
+# wins. It also runs `prova specs backfill`. Make `Prova` the one required check: it passes only
+# when every leg passed and every claim in docs/design/ is evidenced. A new claim needs no change
+# here: anchor it, cover it, and the gate holds it.
 #
-# THE SPEC GATE: after its leg, each job attests the claims in docs/design/ that its leg proves.
-# `prova attest` reads the LAST run, and a job runs one leg, so each job names its claims by id —
-# a bare `prova attest` here would refuse every claim another job proves. When you anchor a new
-# claim, add `prova attest <id>` to the job whose leg runs its proof. The action leaves prova on
-# PATH and the run record in .prova/var/.
+# Pins: actions by commit SHA (the tag in the trailing comment), and every job on one prova, so the
+# legs' records and the gate read alike. Move PROVA_VERSION to upgrade.
+env:
+  PROVA_VERSION: v0.30.32
+
 jobs:
   proofs:
-    name: Prova
+    name: Prova (ci)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       # The black-box suite + the fast gates, under the ci profile — whose `must_run = ["cargo"]`
       # turns a runner that lost its toolchain into a loud failure instead of a wall of skips.
       - name: Run the proof suite
-        uses: prova-rs/run-action@v1
+        uses: prova-rs/run-action@7d1729ffbee09c8fad3f6d308f2deaa2576129f9 # v1.0.67
         with:
+          version: ${{ env.PROVA_VERSION }}
           profile: ci
 
-      - name: Every claim this leg proves is attested
-        run: prova attest workspace-builds
-
-      # Static, so it needs no run: every proof, in every leg, names the claim it discharges.
-      - name: Every proof backed by a claim
-        run: prova specs backfill
-
   quality:
-    name: Quality gates
+    name: Prova (quality)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       # jscpd powers the duplication ratchet. It is a `requires` world fact, not a `must_run`, so
-      # without this step that one gate would SKIP (visibly) while the rest still run.
+      # without this step that one gate would SKIP, and a skipped proof attests nothing: the
+      # `Prova` job would then refuse the quality claim.
       - name: Install jscpd
         run: npm install -g jscpd
 
       # clippy -D warnings, the unwrap/expect census, duplication, file sizes — the ratchets held
       # to .prova/baselines/quality.json. (GitHub's Linux runners ship the clippy component.)
       - name: Quality gates
-        uses: prova-rs/run-action@v1
+        uses: prova-rs/run-action@7d1729ffbee09c8fad3f6d308f2deaa2576129f9 # v1.0.67
         with:
+          version: ${{ env.PROVA_VERSION }}
           profile: quality
 
-      # Six proofs cover this claim, and a skipped one attests nothing: without jscpd above, the
-      # duplication gate skips and this step fails.
-      - name: Every claim this leg proves is attested
-        run: prova attest quality-floors
-
   ut:
-    name: Unit tests
+    name: Prova (ut)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       # The ut leg's deputy. The profile `must_run`s it, so a runner without it FAILS loudly
       # rather than skipping the leg.
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
         with:
           tool: cargo-nextest
 
       # Conducts nextest once (fail-fast off in .prova/nextest.toml, handed to nextest as tool
       # config so one conduct reports EVERY failing case), and adopts all cases into the account.
       - name: Unit tests (prova run ut)
-        uses: prova-rs/run-action@v1
+        uses: prova-rs/run-action@7d1729ffbee09c8fad3f6d308f2deaa2576129f9 # v1.0.67
         with:
+          version: ${{ env.PROVA_VERSION }}
           profile: ut
 
-      - name: Every claim this leg proves is attested
-        run: prova attest unit-tests-pass
+  # The instrumented rebuild is the most expensive leg, so `prova run all` leaves it out; here it
+  # runs beside the others, a parallel job rather than wall-clock. It runs on every pull request
+  # because the gate attests every claim from records of one tree: a nightly record can't stand in.
+  coverage:
+    name: Prova (coverage)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Install cargo-nextest and cargo-llvm-cov
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
+        with:
+          tool: cargo-nextest,cargo-llvm-cov
+
+      - name: Coverage (prova run coverage)
+        uses: prova-rs/run-action@7d1729ffbee09c8fad3f6d308f2deaa2576129f9 # v1.0.67
+        with:
+          version: ${{ env.PROVA_VERSION }}
+          profile: coverage
+
+  # The one check to require. always() makes a failed or cancelled leg report here as a failure
+  # instead of skipping this job.
+  prova:
+    name: Prova
+    if: always()
+    needs: [proofs, quality, ut, coverage]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every leg passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "legs: $RESULTS"
+          for r in $RESULTS; do [ "$r" = "success" ] || exit 1; done
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      # The same verified install run-action does: the release archive, checked against its sha256.
+      - name: Install Prova
+        run: |
+          set -euo pipefail
+          archive="prova-${PROVA_VERSION}-linux-x86_64.tar.gz"
+          cd "$RUNNER_TEMP"
+          base="https://github.com/prova-rs/prova/releases/download/${PROVA_VERSION}"
+          curl --fail --silent --show-error -LO "$base/$archive"
+          curl --fail --silent --show-error -LO "$base/$archive.sha256"
+          sha256sum -c "$archive.sha256"
+          tar -xzf "$archive"
+          mv "prova-${PROVA_VERSION}-linux-x86_64/prova" .
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # One directory per leg's artifact (prova-results-<job>-<os>-<arch>), each holding last-run.json.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: prova-results-*
+          path: ${{ runner.temp }}/records
+
+      - name: Every claim proven, every proof backed
+        run: |
+          set -euo pipefail
+          files=("$RUNNER_TEMP"/records/*/last-run.json)
+          [ -f "${files[0]}" ] && [ "${#files[@]}" -eq 4 ] ||
+            { echo "::error::expected 4 run records (one per leg), found: ${files[*]}"; exit 1; }
+          records=()
+          for f in "${files[@]}"; do records+=(--record "$f"); done
+          prova attest "${records[@]}"
+          prova specs backfill
 {% endraw %}
