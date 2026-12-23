@@ -757,13 +757,13 @@ local split_app = prova.fixture("split-app", Scope.File, function(ctx)
 	}, "\n"))
 	fs.write(dir .. "/src/lib.rs", "pub fn on() -> bool {\n    side::testing_on()\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn runs() {\n        let _ = super::on();\n    }\n}\n")
 	fs.write(dir .. "/src/main.rs", 'fn main() {\n    println!("{}", split_app::on());\n}\n')
-	-- An integration test drives the binary, so nextest's build holds it, as a product's does.
+	-- An integration test, so nextest's build holds the binary too: cargo builds a package's binaries for
+	-- any integration test, as it does for a product's.
 	fs.mkdir(dir .. "/tests")
 	fs.write(dir .. "/tests/binary.rs", table.concat({
 		"#[test]",
-		"fn the_binary_says_its_feature() {",
-		'    let out = std::process::Command::new(env!("CARGO_BIN_EXE_split-app")).output().expect("it runs");',
-		'    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "true");',
+		"fn the_library_answers() {",
+		"    let _ = split_app::on();",
 		"}",
 		"",
 	}, "\n"))
@@ -781,13 +781,26 @@ prova.describe("a project whose dev-dependency turns a feature on", function()
 			{ cwd = tree.path, merge_stderr = true, timeout = "1800s", env = { RUSTC_WRAPPER = tree.wrapper } })
 	end
 
-	prova.test("`prova run quality` run again compiles nothing: the census builds the wall's units", {
+	prova.test("`prova run quality` checks each unit once, and run again compiles nothing: the census builds the wall's units", {
 		covers = L .. "one-build-per-unit",
 		requires = { "cargo", "jscpd" },
 	}, function(t)
 		local tree = t:use(split_app)
 		local first = under_wrapper(tree, "run quality --update-baseline")
 		t:expect(fs.exists(tree.calls), "the wrapper sees the compiler's calls: " .. (first.stdout or "")):is_true()
+		-- The census and the wall each check the library and the binary: once between them, never once a
+		-- feature set. Judged on the first run, since a cargo that keeps both feature sets side by side
+		-- leaves a second run with nothing to do either way; one that keeps one unit per target
+		-- thrashes, and the run below sees that too.
+		local seen = {}
+		for line in fs.read(tree.calls):gmatch("[^\n]+") do
+			local src = line:match(" (src/[%w_]+%.rs) ")
+			if src and not line:find(" %-%-test ") then
+				seen[src] = (seen[src] or 0) + 1
+			end
+		end
+		t:expect(seen["src/lib.rs"], "the library checked once: " .. json.encode(seen)):equals(1)
+		t:expect(seen["src/main.rs"], "the binary checked once: " .. json.encode(seen)):equals(1)
 		fs.write(tree.calls, "")
 		local again = under_wrapper(tree, "run quality")
 		t:expect(again.code, "still green: " .. (again.stdout or "")):equals(0)

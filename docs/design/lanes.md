@@ -47,8 +47,9 @@ with nothing changed, `prova run quality` compiles nothing.
 <!-- claim: one-build-per-unit -->
 The census, the clippy wall, the build smoke and nextest's build select targets that unify features
 the same way: the census and `lib.build` take the library, every binary and every example. So a
-feature that only a dev-dependency turns on is on in each, none undoes another's build, and
-`lib.build` after `prova run ut` compiles nothing.
+feature that only a dev-dependency turns on is on in each. `prova run quality` checks each of the
+project's units once, a second run compiles nothing, and `lib.build` after `prova run ut` compiles
+nothing.
 
 <!-- claim: precheck-static -->
 `prova run precheck` runs exactly the proofs that read the tree and never compile: the file-size
