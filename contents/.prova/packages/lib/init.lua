@@ -10,7 +10,7 @@ local lib = {}
 
 --- `cargo metadata` for this workspace, decoded. Workspace members only (`--no-deps`), so the
 --- packages listed are exactly the code this project owns.
-lib.metadata = prova.fixture("cargo.metadata", Scope.File, function()
+function lib.read_metadata()
 	local r = shell.run(
 		{ "cargo", "metadata", "--no-deps", "--format-version", "1" },
 		{ cwd = prova.root, timeout = "120s" }
@@ -19,7 +19,68 @@ lib.metadata = prova.fixture("cargo.metadata", Scope.File, function()
 		error("cargo metadata failed — is this a Rust project?\n" .. (r.stderr or ""))
 	end
 	return json.decode(r.stdout)
-end)
+end
+
+lib.metadata = prova.fixture("cargo.metadata", Scope.File, lib.read_metadata)
+
+--- The targets the census and `lib.build` select, so each builds the units its sibling already built: `--lib` when a
+--- member has a library (it refuses a workspace with none), and `--bins --examples` always (they select nothing and
+--- refuse nothing). Cargo turns a dev-dependency's features on for any run whose targets need them, so a run at the
+--- default targets (lib and bins) compiles every workspace crate again beside the clippy wall's `--all-targets` or
+--- nextest's tests, in every run, with nothing changed. `--examples` asks for the dev-dependencies too. Pure.
+---@param meta table a decoded `lib.metadata` value
+---@return string[]
+function lib.production_targets(meta)
+	local flags = {}
+	for _, pkg in ipairs(meta.packages or {}) do
+		for _, target in ipairs(pkg.targets or {}) do
+			for _, kind in ipairs(target.kind or {}) do
+				if kind == "lib" or kind == "rlib" or kind == "dylib" or kind == "cdylib" or kind == "staticlib"
+					or kind == "proc-macro" then
+					flags[1] = "--lib"
+				end
+			end
+		end
+	end
+	flags[#flags + 1] = "--bins"
+	flags[#flags + 1] = "--examples"
+	return flags
+end
+
+--- The census's counts from clippy's `--message-format=json` stream, as `{ [lint] = n }` for each of CENSUS_LINTS:
+--- warnings only, each place once, and none whose target kind is example. The census means libraries and binaries;
+--- building examples is only how it shares the wall's units. Pure.
+---@param stdout string
+---@return table<string, integer>
+function lib.census_counts(stdout)
+	local counts, seen = {}, {}
+	for _, lint in ipairs(lib.CENSUS_LINTS) do
+		counts[lint] = 0
+	end
+	for line in (stdout or ""):gmatch("[^\n]+") do
+		local ok, said = pcall(json.decode, line)
+		local msg = ok and type(said) == "table" and said.reason == "compiler-message" and said.message or nil
+		local code = msg and type(msg.code) == "table" and msg.code.code or nil
+		local example = false
+		for _, kind in ipairs(msg and said.target and said.target.kind or {}) do
+			example = example or kind == "example"
+		end
+		if code and counts[code] and msg.level == "warning" and not example then
+			local at
+			for _, span in ipairs(msg.spans or {}) do
+				if span.is_primary then
+					at = ("%s:%d:%d"):format(span.file_name, span.line_start, span.column_start)
+					break
+				end
+			end
+			if at and not seen[at .. code] then
+				seen[at .. code] = true
+				counts[code] = counts[code] + 1
+			end
+		end
+	end
+	return counts
+end
 
 --- The workspace members' source roots (absolute `…/src` dirs), derived from metadata rather
 --- than assumed. This is what the file-size and duplication gates scan: production source,
@@ -88,10 +149,17 @@ end
 
 --- Build the workspace once per proof file that asks, so black-box proofs drive the SAME
 --- artifacts a user would run. Grow this into your project's real boot surface (build + start
---- the service, hand back its address, defer the shutdown).
+--- the service, hand back its address, defer the shutdown). Its targets are `lib.production_targets`, so it builds
+--- what nextest's test build already built, and the binary a proof drives is that one build every run, never
+--- whichever of the two ran last. A dev-dependency's `testing` feature is on in it, which is sound while `testing`
+--- only adds what a Rust test calls and never changes what a running binary does.
 lib.build = prova.fixture("cargo.build", Scope.File, function()
+	local argv = { "cargo", "build", "--workspace" }
+	for _, flag in ipairs(lib.production_targets(lib.read_metadata())) do
+		argv[#argv + 1] = flag
+	end
 	local r = shell.run(
-		{ "cargo", "build", "--workspace" },
+		argv,
 		{ cwd = prova.root, merge_stderr = true, timeout = "1800s" }
 	)
 	if r.code ~= 0 then

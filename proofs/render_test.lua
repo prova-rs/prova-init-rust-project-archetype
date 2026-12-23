@@ -723,3 +723,87 @@ prova.test("the no-ci switch renders the quality surface and no .github", {
 	t:expect(dir .. "/docs/design/quality-bar.md", "and the spec its proofs cover"):exists()
 	t:expect(dir .. "/.github", "no workflow, no .github"):never():exists()
 end)
+
+-- ── A dev-dependency that turns a feature on ───────────────────────────
+
+-- A dependency outside the project whose `testing` feature only the project's dev-dependency turns on.
+-- Cargo unifies a dev-dependency's features into every target set that holds a test or an example,
+-- so a census or a build over the default targets compiles the project without it. The census then
+-- undoes the wall's build, and the build smoke undoes nextest's. The wrapper keeps each compile of
+-- the project's own crate, so a split build shows as a call.
+local split_app = prova.fixture("split-app", Scope.File, function(ctx)
+	-- One tempdir per fixture: the dependency and the project sit side by side in it.
+	local root = ctx:tempdir()
+	local side, dir = root .. "/side", root .. "/app"
+	fs.mkdir(side)
+	fs.mkdir(side .. "/src")
+	fs.write(side .. "/Cargo.toml",
+		'[package]\nname = "side"\nversion = "0.1.0"\nedition = "2021"\n\n[features]\ntesting = []\n')
+	fs.write(side .. "/src/lib.rs", 'pub fn testing_on() -> bool {\n    cfg!(feature = "testing")\n}\n')
+	fs.mkdir(dir)
+	fs.mkdir(dir .. "/src")
+	fs.write(dir .. "/Cargo.toml", table.concat({
+		"[package]",
+		'name = "split-app"',
+		'version = "0.1.0"',
+		'edition = "2021"',
+		"",
+		"[dependencies]",
+		'side = { path = "' .. side .. '" }',
+		"",
+		"[dev-dependencies]",
+		'side = { path = "' .. side .. '", features = ["testing"] }',
+		"",
+	}, "\n"))
+	fs.write(dir .. "/src/lib.rs", "pub fn on() -> bool {\n    side::testing_on()\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn runs() {\n        let _ = super::on();\n    }\n}\n")
+	fs.write(dir .. "/src/main.rs", 'fn main() {\n    println!("{}", split_app::on());\n}\n')
+	-- An integration test drives the binary, so nextest's build holds it, as a product's does.
+	fs.mkdir(dir .. "/tests")
+	fs.write(dir .. "/tests/binary.rs", table.concat({
+		"#[test]",
+		"fn the_binary_says_its_feature() {",
+		'    let out = std::process::Command::new(env!("CARGO_BIN_EXE_split-app")).output().expect("it runs");',
+		'    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "true");',
+		"}",
+		"",
+	}, "\n"))
+	archetect.render({ source = ARCHETYPE, destination = dir })
+	local calls, wrapper = root .. "/calls", root .. "/rustc"
+	fs.write(wrapper, '#!/bin/sh\ncase "$*" in *"--crate-name split_app"*) echo "$*" >> "' .. calls .. '" ;; esac\nexec "$@"\n')
+	shell.run({ "chmod", "+x", wrapper })
+	return { path = dir, calls = calls, wrapper = wrapper }
+end)
+
+prova.describe("a project whose dev-dependency turns a feature on", function()
+	-- Each run under the same wrapper, so the wrapper itself moves no fingerprint.
+	local function under_wrapper(tree, argv_tail)
+		return shell.run(PROVA .. " " .. argv_tail,
+			{ cwd = tree.path, merge_stderr = true, timeout = "1800s", env = { RUSTC_WRAPPER = tree.wrapper } })
+	end
+
+	prova.test("`prova run quality` run again compiles nothing: the census builds the wall's units", {
+		covers = L .. "one-build-per-unit",
+		requires = { "cargo", "jscpd" },
+	}, function(t)
+		local tree = t:use(split_app)
+		local first = under_wrapper(tree, "run quality --update-baseline")
+		t:expect(fs.exists(tree.calls), "the wrapper sees the compiler's calls: " .. (first.stdout or "")):is_true()
+		fs.write(tree.calls, "")
+		local again = under_wrapper(tree, "run quality")
+		t:expect(again.code, "still green: " .. (again.stdout or "")):equals(0)
+		t:expect(fs.read(tree.calls), "the census or the wall undid the other's build"):equals("")
+	end)
+
+	prova.test("the build smoke after `prova run ut` compiles nothing: lib.build builds nextest's units", {
+		covers = L .. "one-build-per-unit",
+		requires = { "cargo", "cargo-nextest" },
+	}, function(t)
+		local tree = t:use(split_app)
+		local ut = under_wrapper(tree, "run ut")
+		t:expect(ut.code, "prova run ut: " .. (ut.stdout or "")):equals(0)
+		fs.write(tree.calls, "")
+		local smoke = under_wrapper(tree, "proofs/blackbox.prova.lua")
+		t:expect(smoke.code, "the build smoke: " .. (smoke.stdout or "")):equals(0)
+		t:expect(fs.read(tree.calls), "lib.build undid nextest's build"):equals("")
+	end)
+end)

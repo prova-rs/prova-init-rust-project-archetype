@@ -24,37 +24,33 @@
 
 local lib = require("lib")
 
--- No target flags: clippy's default selection is every library and binary target, never tests, and
--- it holds for a workspace with no library. `--lib --bins` errors there ("no library targets
--- found"), and an error read as output counted 0 of everything: a vacuous green.
--- So a clippy that did not run clean is a failure, never a count.
+-- The targets are lib.production_targets: `--lib` only where a member has a library (it refuses a workspace with
+-- none, and an error read as output once counted 0 of everything: a vacuous green on Herald's main until 2026-11-11),
+-- `--bins --examples` always, so the census builds the wall's units and never compiles the workspace a second time.
+-- An example's diagnostics are left out of the count, which means libraries and binaries. A clippy that did not run
+-- clean is a failure, never a count.
 local restrict = prova.fixture("clippy_restrict", Scope.File, function()
-	local r = shell.run(lib.clippy(), { cwd = prova.root, merge_stderr = true })
+	local flags = lib.production_targets(lib.read_metadata())
+	flags[#flags + 1] = "--message-format=json"
+	local r = shell.run(lib.clippy(table.unpack(flags)), { cwd = prova.root })
 	if r.code ~= 0 then
-		error("cargo clippy did not run clean (exit " .. tostring(r.code) .. "), so nothing can be counted:\n" .. (r.stdout or ""))
+		error("cargo clippy did not run clean (exit " .. tostring(r.code) .. "), so nothing can be counted:\n" .. (r.stderr or ""))
 	end
-	return r.stdout or ""
+	return lib.census_counts(r.stdout or "")
 end)
-
--- The count is clippy's own diagnostic tally for the lint (a stable, monotonic proxy for the site
--- count — more calls, higher number), which is exactly what a no-regression ratchet needs.
-local function count(out, needle)
-	local _, n = out:gsub(needle, "")
-	return n
-end
 
 prova.test("production .unwrap() count does not regress past the baseline", {
 	covers = "docs/design/quality-bar.md#quality-floors",
 	switch = "quality", locks = { prova.writes("cargo") },
 }, function(t)
-	measure.ratchet(t, "rust.unwrap.production", count(t:use(restrict), "used `unwrap%(%)`"), { set = "quality" })
+	measure.ratchet(t, "rust.unwrap.production", t:use(restrict)["clippy::unwrap_used"], { set = "quality" })
 end)
 
 prova.test("production .expect() count does not regress past the baseline", {
 	covers = "docs/design/quality-bar.md#quality-floors",
 	switch = "quality", locks = { prova.writes("cargo") },
 }, function(t)
-	measure.ratchet(t, "rust.expect.production", count(t:use(restrict), "used `expect%(%)`"), { set = "quality" })
+	measure.ratchet(t, "rust.expect.production", t:use(restrict)["clippy::expect_used"], { set = "quality" })
 end)
 
 prova.test("oversized functions (clippy::too_many_lines) do not multiply past the baseline", {
@@ -63,5 +59,5 @@ prova.test("oversized functions (clippy::too_many_lines) do not multiply past th
 }, function(t)
 	-- The file-size gate's sibling at function granularity (threshold in clippy.toml): the count of
 	-- functions past the line limit is standing debt — ratcheted, paid down, never quietly grown.
-	measure.ratchet(t, "rust.functions.too_long", count(t:use(restrict), "this function has too many lines"), { set = "quality" })
+	measure.ratchet(t, "rust.functions.too_long", t:use(restrict)["clippy::too_many_lines"], { set = "quality" })
 end)

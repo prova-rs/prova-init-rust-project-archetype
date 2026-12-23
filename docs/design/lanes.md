@@ -44,6 +44,12 @@ counts are the one exception: they are ratcheted, not refused.
 The two clippy proofs ask for the same lints, so neither undoes the build the other left. Run again
 with nothing changed, `prova run quality` compiles nothing.
 
+<!-- claim: one-build-per-unit -->
+The census, the clippy wall, the build smoke and nextest's build select targets that unify features
+the same way: the census and `lib.build` take the library, every binary and every example. So a
+feature that only a dev-dependency turns on is on in each, none undoes another's build, and
+`lib.build` after `prova run ut` compiles nothing.
+
 <!-- claim: precheck-static -->
 `prova run precheck` runs exactly the proofs that read the tree and never compile: the file-size
 and duplication ratchets. It finishes within its 60-second budget.

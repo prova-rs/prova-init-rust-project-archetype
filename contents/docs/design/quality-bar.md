@@ -27,8 +27,9 @@ workflow. Locally, `prova -s quality,ut,coverage` runs every lane at once, and a
 `prova attest` after it checks every claim.
 
 <!-- claim: workspace-builds -->
-The workspace builds with `cargo build --workspace`, so black-box proofs drive the artifacts a user
-runs.
+The workspace builds with `cargo build --workspace` over its libraries, binaries and examples (the
+units nextest's test build already built), so black-box proofs drive the artifacts a user runs, and
+the same build every run.
 
 <!-- claim: quality-floors -->
 Clippy reports no warnings at `-D warnings`. The counts of production `.unwrap()` and `.expect()`
