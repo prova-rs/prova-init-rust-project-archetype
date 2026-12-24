@@ -669,6 +669,35 @@ prova.test("the first_run answer names the program from the start", { covers = L
 	t:expect(fs.read(bare.path .. suite):find("\nrequire", 1, true), "nothing named, nothing configured"):is_nil()
 end)
 
+prova.test("lib.build starts each named program once before a proof does, and several are named with spaces", {
+	covers = L .. "build-first-run",
+	requires = { "cargo" },
+}, function(t)
+	local tree = t:use(daemon_app)
+	local both = t:tempdir()
+	archetect.render({ source = ARCHETYPE, destination = both, answers = { first_run = "demod demo" } })
+	t:expect(fs.read(both .. "/.prova/packages/lib/init.lua"), "lib.build names both")
+		:contains('\nlib.FIRST_RUN = { "demod", "demo" }\n')
+	t:expect(fs.read(both .. "/proofs/ut/suite.lua"), "and the ut leg does")
+		:contains('configure { first_run = { "demod", "demo" } }')
+	-- The project as its parent would have named it.
+	local lib = tree.path .. "/.prova/packages/lib/init.lua"
+	local bare = fs.read(lib)
+	t:defer(function()
+		fs.write(lib, bare)
+		fs.remove_all(tree.path .. "/starts")
+	end)
+	fs.remove_all(tree.path .. "/starts")
+	local r = run_suite(tree.path, "proofs/blackbox.prova.lua")
+	t:expect(r.code, "with nothing named it builds: " .. (r.stdout or "")):equals(0)
+	t:expect(fs.exists(tree.path .. "/starts"), "and starts nothing"):is_false()
+	fs.write(lib, (bare:gsub("lib%.FIRST_RUN = {}", 'lib.FIRST_RUN = { "demod" }')))
+	r = run_suite(tree.path, "proofs/blackbox.prova.lua")
+	t:expect(r.code, "the build smoke: " .. (r.stdout or "")):equals(0)
+	t:expect(fs.exists(tree.path .. "/starts") and fs.read(tree.path .. "/starts"), "started once, by lib.build")
+		:equals('["--version"]\n')
+end)
+
 -- A binary-only project: no library target. `cargo clippy --lib --bins` errors there ("no library
 -- targets found"), and the census once counted that error as 0 of everything, a vacuous green.
 -- The census must count the binary's .unwrap(), and a clippy that

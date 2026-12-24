@@ -8,7 +8,7 @@ suite.config { switch = "ut" }
 -- program the first time it starts (macOS can take many seconds), and a test that meets that wait
 -- reads a slow machine as a broken program. An entry may be an argv instead: { "mydaemon", "help" }.
 {% if first_run %}
-require("prova.cargo").configure { first_run = { "{{ first_run }}" } }
+require("prova.cargo").configure { first_run = { {{ first_run_list }} } }
 {% else %}
 --
 --   require("prova.cargo").configure { first_run = { "mydaemon" } }

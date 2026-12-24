@@ -147,24 +147,29 @@ function lib.clippy_findings(stdout)
 	return found
 end
 
+--- The workspace's own programs that proofs start, each run once after `lib.build` as `<name> --version`: an operating
+--- system may hold a fresh program for many seconds at its first start (macOS does).
+{% if first_run %}
+lib.FIRST_RUN = { {{ first_run_list }} }
+{% else %}
+lib.FIRST_RUN = {}
+{% endif %}
+
 --- Build the workspace once per proof file that asks, so black-box proofs drive the SAME
 --- artifacts a user would run. Grow this into your project's real boot surface (build + start
 --- the service, hand back its address, defer the shutdown). Its targets are `lib.production_targets`, so it builds
 --- what nextest's test build already built, and the binary a proof drives is that one build every run, never
 --- whichever of the two ran last. A dev-dependency's `testing` feature is on in it, which is sound while `testing`
 --- only adds what a Rust test calls and never changes what a running binary does.
+---
+--- prova.cargo builds it, so each program in `lib.FIRST_RUN` is run once before a proof times it. One the host holds past
+--- the bound (120s unless prova.cargo's `first_run_within` says another) is said as the host's, never as a proof's red.
 lib.build = prova.fixture("cargo.build", Scope.File, function()
-	local argv = { "cargo", "build", "--workspace" }
-	for _, flag in ipairs(lib.production_targets(lib.read_metadata())) do
-		argv[#argv + 1] = flag
+	local cargo = require("prova.cargo")
+	if #lib.FIRST_RUN > 0 then -- none named here leaves what a suite file said
+		cargo.configure { first_run = lib.FIRST_RUN }
 	end
-	local r = shell.run(
-		argv,
-		{ cwd = prova.root, merge_stderr = true, timeout = "1800s" }
-	)
-	if r.code ~= 0 then
-		error("cargo build failed:\n" .. (r.stdout or ""))
-	end
+	cargo.build { args = lib.production_targets(lib.read_metadata()) }
 end)
 
 --- Path to a named binary in the debug target dir — pair with `t:use(lib.build)`, e.g.

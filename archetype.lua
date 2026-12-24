@@ -42,7 +42,15 @@ if file.exists("docs/design/quality-bar.md", dest) then
 end
 
 -- One optional answer, never asked for: `first_run`, the program a project's tests start, which a parent
--- that writes one hands in so proofs/ut/suite.lua names it from the start.
+-- that writes one hands in so proofs/ut/suite.lua and the lib package's `lib.build` name it from the start. Several are
+-- separated by spaces (a daemon and its CLI).
+if context:get("first_run") then
+	local names = {}
+	for name in context:get("first_run"):gmatch("%S+") do
+		names[#names + 1] = ("%q"):format(name)
+	end
+	context:set("first_run_list", table.concat(names, ", "))
+end
 
 -- ── Render ──────────────────────────────────────────────────────────────
 directory.render("contents", context)

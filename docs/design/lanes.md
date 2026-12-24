@@ -69,8 +69,13 @@ tool config.
 A program the tests start can be named in `proofs/ut/suite.lua`, as `first_run`. It is run once after
 the build and before any test, so a machine that examines a fresh program at its first start does so
 before a test is timing it. With nothing named, the run is a plain `cargo nextest run`.
-An archetype that composes this one, and knows the program it writes, names it with the answer
-`first_run`.
+An archetype that composes this one, and knows the programs it writes, names them with the answer
+`first_run`, separated by spaces.
+
+<!-- claim: build-first-run -->
+`lib.build` runs each program that `lib.FIRST_RUN` names once after it builds, before a proof that uses
+it starts one. The same answer names them. One that the host holds past 120 seconds is said as the
+host's, with no verdict on the change.
 
 ## Coverage
 
